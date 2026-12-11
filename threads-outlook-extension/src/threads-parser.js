@@ -915,7 +915,363 @@
     return true;
   }
 
+  // ================= MESSAGES (私訊, /messages) =================
+  // Conversation list rows are links to /messages/t/<id>/. The open thread is a
+  // [role="grid"]; every message carries exactly one [role="gridcell"] (its
+  // hover toolbar), whose parent is the message row. Rows the viewer sent are
+  // pushed right (justify-content: flex-end). The composer is a Lexical
+  // contenteditable [role="textbox"] under the grid.
+  const DM_LINK_SEL = 'a[href^="/messages/t/"]';
+
+  function isMessagesPage() {
+    if (!/^https?:$/i.test(location.protocol)) return false;
+    return /^\/messages(\/|$)/.test(location.pathname);
+  }
+
+  function getDmThreadIdFromUrl() {
+    const m = location.pathname.match(/^\/messages\/t\/([^/?#]+)/);
+    return m ? m[1] : null;
+  }
+
+  function dmIdFromHref(href) {
+    const m = String(href || '').match(/^\/messages\/t\/([^/?#]+)/);
+    return m ? m[1] : null;
+  }
+
+  function hashString(str) {
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+
+  function isBoldEl(el) {
+    return (Number(getComputedStyle(el).fontWeight) || 400) >= 600;
+  }
+
+  function findDmGrid() {
+    return Array.from(document.querySelectorAll('[role="grid"]')).find((g) =>
+      !g.closest('#to-outlook-root') &&
+      !g.closest('[hidden]') &&
+      g.querySelector('[role="gridcell"], [role="status"]')
+    ) || null;
+  }
+
+  // The thread's composer: the editable textbox that shares an ancestor with the grid.
+  function findDmComposer(grid = findDmGrid()) {
+    if (!grid) return null;
+    const boxes = Array.from(document.querySelectorAll('[role="textbox"][contenteditable="true"]'))
+      .filter((el) => !el.closest('#to-outlook-root') && !el.closest('[hidden]'));
+    return boxes.find((box) => {
+      let cur = box.parentElement;
+      for (let i = 0; i < 14 && cur && cur !== document.body; i++, cur = cur.parentElement) {
+        if (cur.contains(grid)) return true;
+      }
+      return false;
+    }) || null;
+  }
+
+  function scrapeDmConversations() {
+    const byId = new Map();
+    for (const a of document.querySelectorAll(DM_LINK_SEL)) {
+      if (a.closest('#to-outlook-root') || a.closest('[hidden]')) continue;
+      const id = dmIdFromHref(a.getAttribute('href'));
+      // Conversation rows carry an avatar; the left nav's 私訊 link (same href) does not.
+      if (!id || byId.has(id) || !a.querySelector('img')) continue;
+      const spans = Array.from(a.querySelectorAll('span[dir="auto"]'))
+        .filter((s) => !s.closest('time') && (s.textContent || '').trim());
+      const name = (spans[0]?.textContent || '').trim();
+      if (!name) continue;
+      const previewEl = spans.find((s, i) => i > 0 && (s.textContent || '').trim() !== '·');
+      const timeEl = a.querySelector('time[datetime]');
+      const ts = timeEl ? Date.parse(timeEl.getAttribute('datetime')) : NaN;
+      byId.set(id, {
+        id,
+        name,
+        preview: (previewEl?.textContent || '').trim(),
+        // Threads bolds the preview of a conversation with unread messages.
+        unread: Boolean(previewEl && isBoldEl(previewEl.firstElementChild || previewEl)),
+        timestamp: Number.isFinite(ts) ? ts : null,
+        timeLabel: timeEl ? (timeEl.textContent || '').trim() : '',
+        avatarLetter: (name[0] || 'D').toUpperCase(),
+        avatarColor: hashColor(name)
+      });
+    }
+    return Array.from(byId.values());
+  }
+
+  function isDmMessageText(el, row, cell) {
+    if (cell.contains(el)) return false;
+    if (el.closest('a[href], [role="button"]') && row.contains(el.closest('a[href], [role="button"]'))) return false;
+    return true;
+  }
+
+  function parseDmSharedPost(link) {
+    const href = link.getAttribute('href') || '';
+    const m = href.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
+    const spans = Array.from(link.querySelectorAll('span[dir="auto"]'))
+      .filter((s) => !s.querySelector('span[dir="auto"]') && !s.closest('time'));
+    // Body text is regular-weight 14px+; the author name is bold and the
+    // like / reply counts are small.
+    const body = spans
+      .filter((s) => !isBoldEl(s) && (parseFloat(getComputedStyle(s).fontSize) || 0) >= 14)
+      .map((s) => (s.textContent || '').trim())
+      .filter(Boolean)
+      .join('\n');
+    return {
+      author: m ? decodeURIComponent(m[1]) : '',
+      url: m ? `/@${m[1]}/post/${m[2]}` : '',
+      text: body
+    };
+  }
+
+  function parseDmMessage(cell) {
+    const row = cell.parentElement;
+    if (!row) return null;
+    const justify = getComputedStyle(row).justifyContent;
+    const isMine = justify === 'flex-end' || justify === 'end' || justify === 'right';
+
+    const texts = Array.from(row.querySelectorAll('span[dir="auto"]'))
+      .filter((s) => !s.querySelector('span[dir="auto"]') && isDmMessageText(s, row, cell))
+      .map((s) => (s.textContent || '').trim())
+      .filter(Boolean);
+
+    const sharedPosts = Array.from(row.querySelectorAll('a[href*="/post/"]'))
+      .filter((a) => !cell.contains(a))
+      .map(parseDmSharedPost);
+
+    const linkCards = Array.from(row.querySelectorAll('a[href^="http"]'))
+      .filter((a) => !cell.contains(a))
+      .map((a) => ({
+        href: a.getAttribute('href'),
+        title: textLinesOf(a).slice(0, 2).join(' — ')
+      }))
+      .filter((c) => c.title);
+
+    // Attachments: real images in the bubble, not avatars / shared-post or link-card thumbnails.
+    const images = Array.from(row.querySelectorAll('img'))
+      .filter((img) => !cell.contains(img) && !img.closest('a[href]') && img.src)
+      .filter((img) => img.getBoundingClientRect().width >= 48)
+      .map((img) => ({ src: img.currentSrc || img.src, alt: img.alt || '' }));
+    const videoCount = Array.from(row.querySelectorAll('video')).filter((v) => !cell.contains(v)).length;
+
+    // Date separators sit above the row and read-status lines below it, both
+    // inside the message's own wrapper (the largest ancestor with one gridcell).
+    let wrapper = row;
+    while (
+      wrapper.parentElement &&
+      wrapper.parentElement.querySelectorAll('[role="gridcell"]').length === 1
+    ) {
+      wrapper = wrapper.parentElement;
+    }
+    const before = [];
+    const after = [];
+    if (wrapper !== row) {
+      for (const s of wrapper.querySelectorAll('span[dir="auto"]')) {
+        if (row.contains(s) || s.querySelector('span[dir="auto"]') || s.closest('[role="button"]')) continue;
+        const t = (s.textContent || '').trim();
+        if (!t) continue;
+        (row.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_PRECEDING ? before : after).push(t);
+      }
+    }
+
+    if (!texts.length && !sharedPosts.length && !linkCards.length && !images.length && !videoCount) {
+      return null;
+    }
+    return {
+      isMine,
+      text: texts.join('\n'),
+      sharedPosts,
+      linkCards,
+      images,
+      videoCount,
+      dateLabel: before.join(' '),
+      statusLabel: after.join(' ')
+    };
+  }
+
+  function scrapeDmThread(threadId) {
+    const grid = findDmGrid();
+    if (!grid) return null;
+
+    // Header: the profile link above the grid holds the display name (bold) and handle.
+    let title = '';
+    let handle = '';
+    let scope = grid.parentElement;
+    for (let i = 0; i < 10 && scope && scope !== document.body; i++, scope = scope.parentElement) {
+      const link = Array.from(scope.querySelectorAll('a[href^="/@"]')).find((a) =>
+        !a.closest(DM_LINK_SEL) &&
+        grid.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_PRECEDING
+      );
+      if (link) {
+        const spans = Array.from(link.querySelectorAll('span[dir="auto"]'))
+          .map((s) => (s.textContent || '').trim()).filter(Boolean);
+        title = spans[0] || '';
+        handle = (link.getAttribute('href') || '').replace(/^\/@/, '').split(/[/?#]/)[0];
+        break;
+      }
+    }
+
+    const seen = new Map();
+    const messages = [];
+    for (const cell of grid.querySelectorAll('[role="gridcell"]')) {
+      const msg = parseDmMessage(cell);
+      if (!msg) continue;
+      // Older messages load in above, so keys come from content, not position.
+      const base = hashString(JSON.stringify([msg.isMine, msg.text, msg.sharedPosts, msg.images.length, msg.dateLabel]));
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      messages.push({ ...msg, key: `${base}-${n}` });
+    }
+
+    return {
+      id: threadId,
+      title,
+      handle,
+      messages,
+      isLoadingOlder: Boolean(grid.querySelector('[role="status"]'))
+    };
+  }
+
+  function scrapeMessagesPage() {
+    const conversations = scrapeDmConversations();
+    const threadId = getDmThreadIdFromUrl();
+    const thread = threadId ? scrapeDmThread(threadId) : null;
+    if (thread && !thread.title) {
+      thread.title = conversations.find((c) => c.id === threadId)?.name || '';
+    }
+    return { mode: 'messages', conversations, threadId, thread };
+  }
+
+  function navigateToMessages() {
+    const link = Array.from(document.querySelectorAll('a[href="/messages"], a[href="/messages/"]'))
+      .find((a) => !a.closest('#to-outlook-root'));
+    if (link) {
+      link.click();
+      return true;
+    }
+    if (/^https?:$/i.test(location.protocol)) {
+      location.href = '/messages/';
+      return true;
+    }
+    return false;
+  }
+
+  function openDmConversation(id) {
+    const link = Array.from(document.querySelectorAll(DM_LINK_SEL))
+      .find((a) => !a.closest('#to-outlook-root') && dmIdFromHref(a.getAttribute('href')) === id);
+    if (link) {
+      link.click();
+      return true;
+    }
+    if (/^https?:$/i.test(location.protocol) && /^[A-Za-z0-9_-]+$/.test(id)) {
+      location.href = `/messages/t/${id}/`;
+      return true;
+    }
+    return false;
+  }
+
+  function loadOlderDmMessages() {
+    const grid = findDmGrid();
+    let cur = grid?.parentElement;
+    while (cur && cur !== document.body) {
+      const oy = getComputedStyle(cur).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight) {
+        cur.scrollTop = 0;
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+  function placeCaretAtEnd(el) {
+    el.focus();
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // Lexical ignores execCommand('delete') on a selection, but handles
+  // backspace delivered as beforeinput.
+  async function clearDmComposer(box) {
+    for (let i = 0; i < 4000 && normText(box.textContent); i++) {
+      placeCaretAtEnd(box);
+      box.dispatchEvent(new InputEvent('beforeinput', {
+        inputType: 'deleteContentBackward', bubbles: true, cancelable: true
+      }));
+      if (i % 50 === 49) await wait(0);
+    }
+    await wait(30);
+    return !normText(box.textContent);
+  }
+
+  // Buttons in the composer area: everything under the grid's container that is not the grid.
+  function composerButtons(box, grid) {
+    let area = box;
+    while (area.parentElement && !area.parentElement.contains(grid)) area = area.parentElement;
+    return Array.from(area.querySelectorAll('[role="button"], button'));
+  }
+
+  // Types text into Threads' own composer and clicks its send button.
+  // expectedThreadId guards against sending into a conversation the user
+  // is no longer looking at.
+  async function sendDmMessage(text, expectedThreadId) {
+    const clean = String(text || '').replace(/\r\n?/g, '\n').trim();
+    if (!clean) return { ok: false, reason: 'empty' };
+    if (!expectedThreadId || getDmThreadIdFromUrl() !== expectedThreadId) {
+      return { ok: false, reason: 'thread-changed' };
+    }
+    const grid = findDmGrid();
+    const box = findDmComposer(grid);
+    if (!box) return { ok: false, reason: 'no-composer' };
+    if (!(await clearDmComposer(box))) return { ok: false, reason: 'composer-busy' };
+
+    const before = new Set(composerButtons(box, grid));
+    placeCaretAtEnd(box);
+    clean.split('\n').forEach((line, i) => {
+      if (i > 0) {
+        box.dispatchEvent(new InputEvent('beforeinput', {
+          inputType: 'insertLineBreak', bubbles: true, cancelable: true
+        }));
+      }
+      if (line) document.execCommand('insertText', false, line);
+    });
+
+    let sendBtn = null;
+    for (let i = 0; i < 20 && !sendBtn; i++) {
+      await wait(50);
+      const now = composerButtons(box, grid);
+      // The send button only exists while the composer has text.
+      sendBtn = now.find((b) => !before.has(b) && !b.closest('[role="gridcell"]')) ||
+        now.find((b) => /^(傳送|發送|送出|Send)$/i.test((b.textContent || '').trim()));
+    }
+
+    // innerText, not textContent: Lexical line breaks are <br>s.
+    if (normText(box.innerText) !== normText(clean) || !sendBtn) {
+      await clearDmComposer(box);
+      return { ok: false, reason: sendBtn ? 'text-mismatch' : 'no-send-button' };
+    }
+    if (getDmThreadIdFromUrl() !== expectedThreadId) {
+      await clearDmComposer(box);
+      return { ok: false, reason: 'thread-changed' };
+    }
+
+    sendBtn.click();
+    for (let i = 0; i < 40; i++) {
+      await wait(50);
+      if (!normText(box.textContent)) return { ok: true };
+    }
+    return { ok: false, reason: 'not-confirmed' };
+  }
+
   function scrapePage() {
+    if (isMessagesPage()) return scrapeMessagesPage();
     const sidebar = scrapeSidebar();
     const containers = getTopLevelContainers().filter(
       (c) => !sidebar.roots.some((r) => r.contains(c))
@@ -1199,6 +1555,12 @@
     getPostDetailIdFromUrl,
     openSidebarItem,
     followSidebarSuggestion,
-    getLiveVideo
+    getLiveVideo,
+    isMessagesPage,
+    getDmThreadIdFromUrl,
+    navigateToMessages,
+    openDmConversation,
+    loadOlderDmMessages,
+    sendDmMessage
   };
 })();

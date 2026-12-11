@@ -1024,3 +1024,29 @@ html.to-theme-gmail .to-toast {
     flex-basis: 120px;
   }
 }
+
+/* ---------- 05_即時通訊 ---------- */
+html.to-theme-gmail .to-dm-quote {
+  background: #f8fafd;
+  border-left-color: #c4c7c5;
+}
+
+html.to-theme-gmail .to-dm-quote:hover {
+  background: #eef2f9;
+}
+
+html.to-theme-gmail .to-dm-msg.mine {
+  border-left: 3px solid #a8c7fa;
+}
+
+html.to-theme-gmail .to-dm-input {
+  border-color: #c4c7c5;
+  border-radius: 8px;
+}
+
+html.to-theme-gmail .to-dm-send {
+  height: 36px;
+  padding: 0 20px;
+  border-radius: 18px;
+  font-weight: 500;
+}
