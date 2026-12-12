@@ -38,12 +38,12 @@ npm run build   # 輸出 dist/threads-themes-v<版本>.zip、dist/threads-themes
 2. 開 PR 前，在本機先跑 `npm run check && npm run build`，兩個都要通過。
 3. Commit 訊息使用 [Conventional Commits](https://www.conventionalcommits.org/)，例如 `feat: …`、`fix: …`、`chore(release): v1.2.0`。
 4. **版本號只能用 `npm run bump:*` 改**，不要手動改 `manifest.json` 或 `package.json` 的 version，也不要自己建立 tag 或 release，這些都交給 Release workflow。Chrome 的版本號只接受 1 到 4 段數字，不能用 `-beta` 這類後綴。
-5. **不新增 npm 相依套件。** `scripts/` 只用 Node 內建模組；真的需要套件時，先在 PR 裡說明理由。
+5. **不新增 npm 相依套件**（`npm run check` 會擋）。真的需要套件時，先在 PR 裡說明理由。
 6. **PR 確認沒問題後，再請維護者 review。** 本機檢查通過、Chrome 手動測過（見下方的手動測試清單）、CI 也通過之後，在 PR 留言 `@letaidowaht` 說明可以 review 了；有權限的話，也可以直接在 PR 右側的 **Reviewers** 指定。還在修改中的 PR 請先開成 Draft。
 
 ### 隱私
 
-- 擴充套件**不能發出任何網路請求**，也不能把資料送到外部；所有處理都在本機完成。
+- 擴充套件不能把資料送到外部，所有處理都在本機完成（`npm run check` 會擋網路請求 API）。
 - repo 裡不能出現個人資料：真實姓名、email、帳號、截圖都不行（根目錄的 `*.png` 已經被 `.gitignore` 排除）。範例資料一律用假資料。
 - Commit 一律使用 GitHub noreply email。
 
@@ -60,9 +60,9 @@ npm run build   # 輸出 dist/threads-themes-v<版本>.zip、dist/threads-themes
 - **防止閃爍**：隱藏 Threads 的規則必須掛在 `html.to-outlook-boot` 或 `html.to-outlook-active` 上。不能有任何一個畫面露出原本的 Threads 頁面。
 - **渲染**：列表、資料夾這類會頻繁更新的區塊，用 `setHtml()`（內容沒變就跳過）或 `patchKeyedChildren()`（逐列更新），不要直接整塊重寫 `innerHTML`。每一列都要有穩定的 key（例如 `p:<postId>`）。
 - **安全**：從 Threads 抓到的文字，插入 HTML 之前一律先經過 `escapeHtml()`。
-- **主題**：Gmail 的樣式只寫在 `theme-gmail.css`，而且要用 `html.to-theme-gmail` 限定範圍。只屬於某個主題的元素，用 `.to-gm-only` 或 `.to-ol-only` 標記。
+- **主題**：只屬於某個主題的元素，用 `.to-gm-only` 或 `.to-ol-only` 標記（Gmail 樣式的範圍由 `npm run check` 檢查）。
 - **Parser**：Threads 的 class 名稱常常變，請改用結構特徵判斷，例如 `[data-pressable-container]` 和 `/@user/post/ID` 連結。動態牆上的貼文一定有 `postHref`；右側欄（趨勢、追蹤建議）不能混進貼文列表。首頁開了多個欄位（例如「為你推薦」＋「已儲存」）時，每欄在自己的捲動容器裡捲動，視窗本身不會捲動：只能抓主欄位的貼文，載入更多也要捲主欄位（見 `getMainFeedColumn()`）。內文只取到動作列（讚 / 留言 / 轉發 / 分享）為止，動作列和之後的內容（數字、排序、回覆框）一律略過（見 `findActionBar()`）；新增雜訊過濾時優先用結構判斷，不要再加文字比對。
-- **新增設定**時，要同時更新三份 `DEFAULT_SETTINGS`（`background.js`、`content.js`、`popup/popup.js`）和 popup 的 UI。如果 `boot.js` 需要用到這個設定，也要寫進 `syncBootCache()`。
+- **新增設定**時，也要更新 popup 的 UI（三份 `DEFAULT_SETTINGS` 是否一致由 `npm run check` 檢查）。如果 `boot.js` 需要用到這個設定，也要寫進 `syncBootCache()`。
 - 新增檔案時，記得加進 `manifest.json`（`npm run check` 會檢查參照的檔案是否存在）。
 - UI 文字使用繁體中文。
 

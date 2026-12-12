@@ -2,6 +2,7 @@
 //  - manifest.json parses and its version matches package.json
 //  - every file the manifest / popup references exists
 //  - every .js file passes `node --check`
+//  - contribution rules from README 協作規則 that a script can enforce
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,11 +59,77 @@ export function check({ quiet = false } = {}) {
     if (res.status !== 0) errors.push(`syntax error in ${rel}:\n${res.stderr.trim()}`);
   }
 
+  errors.push(...checkNoNetwork(jsFiles), ...checkNoDependencies(pkg), ...checkGmailScope(), ...checkDefaultSettings());
+
   if (errors.length) {
     throw new Error(`Extension check failed:\n- ${errors.join('\n- ')}`);
   }
   log(`✔ manifest v${manifest.version}, ${referenced.size} referenced files, ${jsFiles.length} scripts OK`);
   return { manifest, pkg };
+}
+
+const NETWORK_API = /\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bimportScripts\b/;
+
+function checkNoNetwork(jsFiles) {
+  const errors = [];
+  for (const rel of jsFiles) {
+    readFileSync(join(EXT_DIR, rel), 'utf8').split('\n').forEach((line, i) => {
+      const m = line.match(NETWORK_API);
+      if (m) errors.push(`${rel}:${i + 1} uses ${m[0].trim()}: the extension must not make network requests; keep all processing local`);
+    });
+  }
+  return errors;
+}
+
+function checkNoDependencies(pkg) {
+  return ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+    .filter((k) => Object.keys(pkg[k] || {}).length)
+    .map((k) => `package.json has ${k}: scripts/ use Node built-ins only; drop the package or explain why in the PR`);
+}
+
+// Gmail rules live only in theme-gmail.css, each selector under html.to-theme-gmail.
+// The one exception is the default (non-Gmail) hiding of .to-gm-only parts.
+function checkGmailScope() {
+  const errors = [];
+  const strip = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+  if (/to-theme-gmail/.test(strip(readFileSync(join(EXT_DIR, 'src/outlook.css'), 'utf8')))) {
+    errors.push('src/outlook.css mentions .to-theme-gmail: put Gmail overrides in src/theme-gmail.css');
+  }
+  const css = strip(readFileSync(join(EXT_DIR, 'src/theme-gmail.css'), 'utf8'));
+  let prelude = '';
+  for (const ch of css) {
+    if (ch === '{') {
+      const sel = prelude.trim();
+      if (sel && !sel.startsWith('@') && !/^(from|to|\d+%)\b/.test(sel)) {
+        for (const s of sel.split(',').map((x) => x.trim())) {
+          if (!s.startsWith('html.to-theme-gmail') && s !== '.to-gm-only') {
+            errors.push(`src/theme-gmail.css selector "${s}" is not scoped: prefix it with html.to-theme-gmail`);
+          }
+        }
+      }
+      prelude = '';
+    } else if (ch === '}' || ch === ';') {
+      prelude = '';
+    } else {
+      prelude += ch;
+    }
+  }
+  return errors;
+}
+
+const SETTINGS_FILES = ['src/background.js', 'src/content.js', 'popup/popup.js'];
+
+function checkDefaultSettings() {
+  const read = (rel) => {
+    const m = readFileSync(join(EXT_DIR, rel), 'utf8').match(/DEFAULT_SETTINGS\s*=\s*\{([\s\S]*?)\};/);
+    return m ? m[1].split('\n').map((l) => l.trim().replace(/,$/, '')).filter(Boolean).join('\n') : null;
+  };
+  const [first, ...rest] = SETTINGS_FILES;
+  const base = read(first);
+  if (base === null) return [`${first} has no DEFAULT_SETTINGS`];
+  return rest
+    .filter((rel) => read(rel) !== base)
+    .map((rel) => `${rel} DEFAULT_SETTINGS differs from ${first}: keep all three copies (${SETTINGS_FILES.join(', ')}) identical`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
