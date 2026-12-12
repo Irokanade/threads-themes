@@ -2,7 +2,6 @@
 //  - manifest.json parses and its version matches package.json
 //  - every file the manifest / popup references exists
 //  - every .js file passes `node --check`
-//  - contribution rules from README 協作規則 that a script can enforce
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -87,8 +86,6 @@ function checkNoDependencies(pkg) {
     .map((k) => `package.json has ${k}: scripts/ use Node built-ins only; drop the package or explain why in the PR`);
 }
 
-// Gmail rules live only in theme-gmail.css, each selector under html.to-theme-gmail.
-// The one exception is the default (non-Gmail) hiding of .to-gm-only parts.
 function checkGmailScope() {
   const errors = [];
   const strip = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');

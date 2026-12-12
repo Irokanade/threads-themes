@@ -1741,7 +1741,6 @@ html.to-outlook-active::before {
   }
 }
 
-/* ---------- 05_即時通訊 (Threads direct messages) ---------- */
 .to-dm-subline {
   margin-top: 4px;
   font-size: 12px;
@@ -1815,7 +1814,6 @@ html.to-outlook-active::before {
   word-break: break-word;
 }
 
-/* A reply's quoted original, Outlook-style: a ruled block above the body. */
 .to-dm-reply {
   margin: 2px 0 8px;
   padding: 6px 12px;
@@ -1852,7 +1850,6 @@ html.to-outlook-active::before {
   100% { box-shadow: 0 0 0 2px transparent; }
 }
 
-/* Reply to one message: a hover button on the message, a strip above the input. */
 .to-dm-reply-btn {
   flex-shrink: 0;
   padding: 2px 8px;
@@ -2024,7 +2021,6 @@ html.to-outlook-active::before {
   height: 14px;
 }
 
-/* ---------- 轉寄 (forward a post by direct message) ---------- */
 .to-fwd-head {
   display: flex;
   align-items: center;

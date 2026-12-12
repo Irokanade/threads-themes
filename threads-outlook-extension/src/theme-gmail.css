@@ -1025,7 +1025,6 @@ html.to-theme-gmail .to-toast {
   }
 }
 
-/* ---------- 05_即時通訊 ---------- */
 html.to-theme-gmail .to-dm-quote {
   background: #f8fafd;
   border-left-color: #c4c7c5;
@@ -1052,7 +1051,6 @@ html.to-theme-gmail .to-dm-send {
   font-weight: 500;
 }
 
-/* ---------- 轉寄 ---------- */
 html.to-theme-gmail .to-fwd-to input {
   color: #1f1f1f;
 }

@@ -24,7 +24,6 @@
   // Unchanged blocks keep their DOM node; changed ones are swapped individually.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // Ctrl / ⌘ + Enter submits a textarea (not mid-IME composition).
   function bindSubmitShortcut(el, submit) {
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
@@ -200,20 +199,17 @@
       // When a trending topic is opened: show only posts loaded after that point.
       this.topicFilter = null; // { label, knownIds: Set }
 
-      // Threads direct messages (/messages), shown in the 05_即時通訊 folder.
       this.dmConversations = [];
-      this.dmThreadId = null; // conversation open on the Threads page
+      this.dmThreadId = null;
       this.dmThread = null;
-      this.dmOpeningId = null; // clicked, Threads not there yet
-      this.dmDrafts = new Map(); // threadId -> unsent reply text
-      this.dmRevealed = new Set(); // `${threadId}:${messageKey}` with images unblurred
-      this.dmReplyTo = null; // { threadId, key, name, preview }: the message being replied to
-      this._pendingPostActions = new Set(); // `${type}:${postId}` clicks still being carried out
+      this.dmOpeningId = null;
+      this.dmDrafts = new Map();
+      this.dmRevealed = new Set();
+      this.dmReplyTo = null;
+      this._pendingPostActions = new Set();
       this.dmSending = false;
       this._dmStickBottom = true;
 
-      // 轉寄: sending a post to someone through Threads' share dialog.
-      // { postId, query, note, recipients, selected: { username, displayName }, loading, sending }
       this.forward = null;
       this._fwdPoll = null;
       this._fwdSearchTimer = null;
@@ -451,8 +447,6 @@
     ingestScrapedData(scraped) {
       if (!scraped) return;
       if (scraped.mode === 'detail-loading') return;
-      // Threads briefly switches the URL to /messages while its share dialog is
-      // open: don't let that flip the folder during a forward.
       if (this.forward && scraped.mode === 'messages') return;
 
       let listChanged = scraped.mode !== this.lastScrapedMode;
@@ -631,9 +625,6 @@
         (this.activeFolder === 'trending' || this.activeFolder === 'suggested');
     }
 
-    // Clicks the post's like / repost button in Threads, scrolling Threads'
-    // feed back to the post first if it was unmounted. Clicks on a post whose
-    // action is still on its way are dropped, so a like can't toggle twice.
     async runPostAction(postId, type, okMsg, failMsg) {
       const key = `${type}:${postId}`;
       if (!postId || this._pendingPostActions.has(key)) return;
@@ -660,7 +651,6 @@
       this.renderReadingPane();
       const res = await window.TO_PARSER.openShareDialog(postId, this.feedOrder);
       if (this.forward !== f) {
-        // Cancelled while Threads was opening the dialog.
         if (!this.forward) window.TO_PARSER.closeShareDialog();
         return;
       }
@@ -687,7 +677,6 @@
       }
       const list = window.TO_PARSER?.getShareRecipients();
       if (!list) {
-        // Threads closed its dialog (not by us sending).
         if (!f.sending) {
           this.forward = null;
           clearInterval(this._fwdPoll);
@@ -725,7 +714,6 @@
       this.updateForwardState();
       let res;
       try {
-        // The pick may be hidden by a later search: search for it again.
         const has = () => (P.getShareRecipients() || []).some((r) => r.username === target.username);
         if (!has()) {
           P.searchShareRecipients(target.username);
@@ -856,7 +844,6 @@
 
     ingestMessages(scraped, modeChanged) {
       const convs = scraped.conversations || [];
-      // The list can be briefly empty while Threads re-renders: keep the last one.
       const convJson = convs.length ? JSON.stringify(convs) : this._dmConvJson;
       const convChanged = convJson !== this._dmConvJson;
       if (convChanged) {
@@ -867,7 +854,6 @@
       const prevThreadId = this.dmThreadId;
       const prevThread = this.dmThread;
       this.dmThreadId = scraped.threadId || null;
-      // Keep the last scrape of the same thread while Threads hydrates it again.
       if (scraped.thread || this.dmThread?.id !== this.dmThreadId) {
         this.dmThread = scraped.thread || null;
       }
@@ -879,7 +865,6 @@
       this._dmThreadJson = threadJson;
 
       if (!this.root) return;
-      // Arriving on /messages (folder click or a direct link): show the folder.
       if (modeChanged && this.activeFolder !== 'messages') {
         this.showMessagesFolder();
         return;
@@ -925,7 +910,6 @@
         }
         setTimeout(() => window.TO_CONTENT?.forceRescrape(), 700);
         setTimeout(() => window.TO_CONTENT?.forceRescrape(), 1800);
-        // Give up the loading state if Threads never opens it.
         setTimeout(() => {
           if (this.dmOpeningId === id) {
             this.dmOpeningId = null;
@@ -1549,7 +1533,7 @@
           this.root?.querySelector('#to-dm-input')?.focus();
           break;
         case 'dm-jump':
-          if (e.target.closest('a[href]')) break; // 開啟貼文 link inside the quote
+          if (e.target.closest('a[href]')) break;
           this.jumpToDmOriginal(el.dataset.dmKey);
           break;
         case 'dm-reveal':
@@ -2760,9 +2744,6 @@
       }));
     }
 
-    // The pane is a fixed frame (header, message list, reply box) built once per
-    // conversation; scrapes only patch the message list, so a reply being typed
-    // (IME composition included) is never wiped by incoming messages.
     renderDmPane(pane) {
       const threadId = this.dmOpeningId || this.dmThreadId;
       if (!threadId) {
@@ -2851,15 +2832,12 @@
         scroller.scrollTop = scroller.scrollHeight;
         if (thread && atLatest) this._dmStickBottom = false;
       } else if (anchor) {
-        // Threads swapped messages in or out around the window: keep the one
-        // being read where it was.
         const el = list.querySelector(`[data-to-key="${CSS.escape(anchor.key)}"]`);
         if (el) scroller.scrollTop += el.getBoundingClientRect().top - anchor.top;
       }
       this.updateDmLatestButton();
     }
 
-    // The first message visible at the top of the pane, and where it sits.
     dmScrollAnchor(scroller, list) {
       const top = scroller.getBoundingClientRect().top;
       for (const el of list.children) {
@@ -2870,8 +2848,6 @@
       return null;
     }
 
-    // Our pane shows the messages Threads currently renders, so reaching
-    // either end of it moves Threads' chat window that way.
     onDmScroll() {
       const s = this.root?.querySelector('#to-dm-scroll');
       const thread = this.dmThread;
@@ -2899,9 +2875,6 @@
       btn.hidden = !this.dmThread || (this.dmThread.atLatest !== false && !awayFromEnd);
     }
 
-    // Finds the message a reply quotes, scrolls to it and flashes it. If it
-    // isn't among the loaded messages, the parser scrolls Threads' chat back
-    // until it is rendered, and we look again after a rescrape.
     async jumpToDmOriginal(key) {
       const thread = this.dmThread;
       if (!thread || !this.isMessagesFolder() || this._dmJumping) return;
@@ -2911,7 +2884,6 @@
       if (this.flashDmOriginal(q, idx)) return;
 
       if (q.post) {
-        // Most replies to a post are about a post from the feed, never sent in this chat.
         this.showToast('原始郵件是一則貼文，請點「開啟貼文」檢視');
         return;
       }
@@ -2923,14 +2895,12 @@
         if (this.dmThreadId !== threadId) return;
         window.TO_CONTENT?.forceRescrape();
         await sleep(300);
-        // The reply itself may have scrolled out of Threads' window by now, so search everything.
         if (!(found && this.flashDmOriginal(q, -1))) this.showToast('找不到原始郵件');
       } finally {
         this._dmJumping = false;
       }
     }
 
-    // Searches backwards from the reply at beforeIdx (-1: from the newest).
     flashDmOriginal(q, beforeIdx) {
       const msgs = this.dmThread?.messages || [];
       const isOriginal = (m) => window.TO_PARSER?.isDmOriginalOf(m, q);
@@ -2943,7 +2913,7 @@
       this._dmStickBottom = false;
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.classList.remove('to-dm-flash');
-      void el.offsetWidth; // restart the animation
+      void el.offsetWidth;
       el.classList.add('to-dm-flash');
       return true;
     }

@@ -656,7 +656,6 @@
   // the extra columns would otherwise leak into the inbox.
   const MAIN_FEED_TITLE_RE = /^(為你推薦|追蹤中|首頁|For you|Following|Home)$/i;
 
-  // The nearest ancestor (or el itself) that scrolls with more than slack px to spare.
   function findScrollParent(el, slack = 0) {
     for (let cur = el; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
       const oy = getComputedStyle(cur).overflowY;
@@ -921,12 +920,6 @@
     return true;
   }
 
-  // ================= MESSAGES (私訊, /messages) =================
-  // Conversation list rows are links to /messages/t/<id>/. The open thread is a
-  // [role="grid"]; every message carries exactly one [role="gridcell"] (its
-  // hover toolbar), whose parent is the message row. Rows the viewer sent are
-  // pushed right (justify-content: flex-end). The composer is a Lexical
-  // contenteditable [role="textbox"] under the grid.
   const DM_LINK_SEL = 'a[href^="/messages/t/"]';
 
   function isMessagesPage() {
@@ -943,7 +936,6 @@
     return dmIdFromHref(location.pathname);
   }
 
-  // Our own UI and nodes React keeps around hidden are not Threads' live page.
   const isLiveNode = (el) => !el.closest('#to-outlook-root') && !el.closest('[hidden]');
 
   function hashString(str) {
@@ -962,7 +954,6 @@
     ) || null;
   }
 
-  // The thread's composer: the editable textbox that shares an ancestor with the grid.
   function findDmComposer(grid = findDmGrid()) {
     if (!grid) return null;
     const sharesAncestor = (box) => {
@@ -981,7 +972,6 @@
     for (const a of document.querySelectorAll(DM_LINK_SEL)) {
       if (!isLiveNode(a)) continue;
       const id = dmIdFromHref(a.getAttribute('href'));
-      // Conversation rows carry an avatar; the left nav's 私訊 link (same href) does not.
       if (!id || byId.has(id) || !a.querySelector('img')) continue;
       const spans = Array.from(a.querySelectorAll('span[dir="auto"]'))
         .filter((s) => !s.closest('time') && (s.textContent || '').trim());
@@ -994,7 +984,6 @@
         id,
         name,
         preview: (previewEl?.textContent || '').trim(),
-        // Threads bolds the preview of a conversation with unread messages.
         unread: Boolean(previewEl && isBoldEl(previewEl.firstElementChild || previewEl)),
         timestamp: Number.isFinite(ts) ? ts : null,
         timeLabel: timeEl ? (timeEl.textContent || '').trim() : '',
@@ -1016,8 +1005,6 @@
     const m = href.match(/^\/@([^/]+)\/post\/([A-Za-z0-9_-]+)/);
     const spans = Array.from(link.querySelectorAll('span[dir="auto"]'))
       .filter((s) => !s.querySelector('span[dir="auto"]') && !s.closest('time'));
-    // Body text is regular-weight 14px+; the author name is bold and the
-    // like / reply counts are small.
     const body = spans
       .filter((s) => !isBoldEl(s) && (parseFloat(getComputedStyle(s).fontSize) || 0) >= 14)
       .map((s) => (s.textContent || '').trim())
@@ -1035,7 +1022,6 @@
       .find((b) => /原始訊息|原始消息|original message/i.test(b.getAttribute('aria-label') || '')) || null;
   }
 
-  // The bubble's own text lines (not the hover toolbar, cards or the quote button).
   function dmMessageTexts(row, cell) {
     return Array.from(row.querySelectorAll('span[dir="auto"]'))
       .filter((s) => !s.querySelector('span[dir="auto"]') && isDmMessageText(s, row, cell))
@@ -1043,8 +1029,6 @@
       .filter(Boolean);
   }
 
-  // prevCell / nextCell are the neighbouring messages' cells, which bound the
-  // message's own wrapper.
   function parseDmMessage(cell, prevCell, nextCell) {
     const row = cell.parentElement;
     if (!row) return null;
@@ -1052,8 +1036,6 @@
     const isMine = justify === 'flex-end' || justify === 'end' || justify === 'right';
     const texts = dmMessageTexts(row, cell);
 
-    // A reply carries a 「前往原始訊息」 button with the quoted message: plain
-    // text, or the post card the reply was about.
     const quoteBtn = findDmQuoteButton(row);
     let replyTo = null;
     if (quoteBtn) {
@@ -1076,16 +1058,12 @@
       }))
       .filter((c) => c.title);
 
-    // Attachments: real images in the bubble, not avatars / shared-post or link-card thumbnails.
     const images = Array.from(row.querySelectorAll('img'))
       .filter((img) => inBubble(img) && !img.closest('a[href]') && img.src)
       .filter((img) => img.getBoundingClientRect().width >= 48)
       .map((img) => ({ src: img.currentSrc || img.src, alt: img.alt || '' }));
     const videoCount = Array.from(row.querySelectorAll('video')).filter((v) => !cell.contains(v)).length;
 
-    // Date separators sit above the row and read-status lines below it, both
-    // inside the message's own wrapper: the largest ancestor holding no other
-    // message's cell. Cells are in document order, so the neighbours suffice.
     let wrapper = row;
     while (
       wrapper.parentElement &&
@@ -1094,7 +1072,6 @@
     ) {
       wrapper = wrapper.parentElement;
     }
-    // A reply's 「你已回覆」-style label also sits above the row, in a smaller font.
     const before = [];
     const after = [];
     let replyLabel = '';
@@ -1137,7 +1114,6 @@
       const cell = cells[i];
       const msg = parseDmMessage(cell, cells[i - 1], cells[i + 1]);
       if (!msg) continue;
-      // Older messages load in above, so keys come from content, not position.
       const base = hashString(JSON.stringify([msg.isMine, msg.text, msg.replyTo, msg.sharedPosts, msg.images.length, msg.dateLabel]));
       const n = (seen.get(base) || 0) + 1;
       seen.set(base, n);
@@ -1146,7 +1122,6 @@
     return out;
   }
 
-  // A quote preview may be cut short with an ellipsis.
   const quotePrefix = (s) => normText(s).replace(/(…|\.\.\.)$/, '');
 
   function isDmOriginalOf(msg, replyTo) {
@@ -1155,8 +1130,6 @@
     return Boolean(q) && normText(msg.text).startsWith(q);
   }
 
-  // The cell of the rendered message a reply quotes. A text quote only needs
-  // each bubble's text, not a full parse.
   function findRenderedDmOriginal(grid, replyTo) {
     if (replyTo.post) return parseDmGrid(grid).find((m) => isDmOriginalOf(m.msg, replyTo))?.cell || null;
     return Array.from(grid.querySelectorAll('[role="gridcell"]')).find((cell) =>
@@ -1165,12 +1138,6 @@
     ) || null;
   }
 
-  // Brings the message a reply quotes into Threads' rendered window. Threads
-  // only renders the messages around its scroll position, and its own
-  // 「前往原始訊息」 doesn't reach far-off ones, so this scrolls the chat up a
-  // little under a screen at a time (older pages load in at the top) and
-  // checks the rendered messages after each step. Resolves true once the
-  // original is rendered, false at the start of the chat or after timeoutMs.
   async function revealDmOriginal(replyTo, timeoutMs = 25000) {
     const grid = findDmGrid();
     const scroller = findScrollParent(grid);
@@ -1185,7 +1152,6 @@
         return true;
       }
       if (scroller.scrollTop <= 0) {
-        // At the top: wait for an older page, or stop once none comes.
         if (!grid.querySelector('[role="status"]') && ++idleAtTop > 6) return false;
       } else {
         idleAtTop = 0;
@@ -1202,8 +1168,6 @@
     const grid = findDmGrid();
     if (!grid) return null;
 
-    // Header: the profile link above the grid holds the display name (bold) and
-    // handle. It doesn't change within a thread, so it is looked up once.
     const cached = dmHeaderCache.get(threadId);
     let title = cached?.title || '';
     let handle = cached?.handle || '';
@@ -1273,10 +1237,6 @@
     return false;
   }
 
-  // Threads renders only the ~20 messages around its chat's scroll position,
-  // and our pane shows exactly those, so moving through the chat means moving
-  // Threads' window: 'older' / 'newer' by a little under a screen (so the
-  // windows overlap), 'latest' to the end. Older pages load in at the top.
   function scrollDmThread(direction) {
     const scroller = findScrollParent(findDmGrid());
     if (!scroller) return false;
@@ -1292,7 +1252,6 @@
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // Polls fn every ms, up to tries times; resolves its first truthy result, or null.
   async function waitFor(fn, tries, ms) {
     for (let i = 0; i < tries; i++) {
       await wait(ms);
@@ -1316,9 +1275,6 @@
     sel.addRange(range);
   }
 
-  // Lexical ignores execCommand('delete'), but handles backspace delivered as
-  // beforeinput. It picks up DOM selection changes asynchronously, so every
-  // step waits for the selection to settle first.
   async function clearDmComposer(box) {
     for (let i = 0; i < 20 && normText(box.textContent); i++) {
       box.focus();
@@ -1336,8 +1292,6 @@
     return !normText(box.textContent);
   }
 
-  // Types text (line breaks included) into an empty Lexical box and checks the
-  // result, retrying once. Never sends Enter: in some boxes Enter submits.
   async function typeIntoLexical(box, text) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!(await clearDmComposer(box))) return false;
@@ -1355,14 +1309,12 @@
         await wait(20);
       }
       await wait(60);
-      // innerText, not textContent: Lexical line breaks are <br>s.
       if (normText(box.innerText) === normText(text)) return true;
     }
     await clearDmComposer(box);
     return false;
   }
 
-  // The composer area: everything under the grid's container that is not the grid.
   function composerArea(box, grid) {
     let area = box;
     while (area.parentElement && !area.parentElement.contains(grid)) area = area.parentElement;
@@ -1373,11 +1325,6 @@
     return Array.from(composerArea(box, grid).querySelectorAll('[role="button"], button'));
   }
 
-  // Replying to one message: its hover toolbar holds react, reply and 「更多」
-  // (mirrored on your own messages), so reply is the middle one. Clicking it
-  // shows a 「正在回覆…」 banner above the composer with a quote preview and
-  // an unlabelled close button.
-  // 「正在回覆 <name>」 for their messages, 「回覆你自己」 for your own.
   const DM_REPLY_BANNER_RE = /^(正在)?回[覆复]|^Replying to/i;
 
   function dmReplyButton(cell) {
@@ -1415,8 +1362,6 @@
     return !findDmReplyBanner(box, grid);
   }
 
-  // Arms Threads' reply banner on the message with this key and checks the
-  // banner quotes it.
   async function armDmReply(box, grid, replyKey) {
     if (!(await cancelDmReplyBanner(box, grid))) return 'composer-busy';
     const hit = parseDmGrid(grid).find((m) => m.key === replyKey);
@@ -1427,7 +1372,6 @@
     if (!banner) return 'no-reply-banner';
     const a = quotePrefix(banner.preview);
     const b = normText(hit.msg.text);
-    // Messages without text (a post, a photo) show a generic preview.
     if (a && b && !b.startsWith(a) && !a.startsWith(b)) {
       await cancelDmReplyBanner(box, grid);
       return 'reply-mismatch';
@@ -1435,12 +1379,6 @@
     return null;
   }
 
-  // Types text into Threads' own composer and clicks its send button.
-  // expectedThreadId guards against sending into a conversation the user
-  // is no longer looking at.
-  // replyKey (optional) makes it a reply to that message; without it, any
-  // reply banner left in Threads' composer is closed first, so a plain
-  // message never goes out as a reply.
   async function sendDmMessage(text, expectedThreadId, replyKey) {
     const clean = String(text || '').replace(/\r\n?/g, '\n').trim();
     if (!clean) return { ok: false, reason: 'empty' };
@@ -1470,7 +1408,6 @@
     const before = new Set(composerButtons(box, grid));
     if (!(await typeIntoLexical(box, clean))) return { ok: false, reason: 'text-mismatch' };
 
-    // The send button only exists while the composer has text.
     const sendBtn = await waitFor(() => {
       const now = composerButtons(box, grid);
       return now.find((b) => !before.has(b) && !b.closest('[role="gridcell"]')) || now.find(isSendBtn);
@@ -1485,10 +1422,6 @@
       : { ok: false, reason: 'not-confirmed' };
   }
 
-  // ================= FORWARD (分享 → 私訊) =================
-  // A post's share button opens a dialog listing recipients as [role="option"]
-  // (aria-selected), with a search <input>. Ticking one reveals a Lexical
-  // note box and the send button.
   function findLivePostContainer(postId) {
     const cached = liveNodeMap.get(postId);
     if (cached && document.contains(cached)) return cached;
@@ -1498,7 +1431,6 @@
   }
 
   function findShareDialog() {
-    // The recipient search box stays even when a search has no results.
     return Array.from(document.querySelectorAll('[role="dialog"]')).find((d) =>
       !d.closest('#to-outlook-root') && d.querySelector('input[type="text"]')
     ) || null;
@@ -1512,13 +1444,8 @@
     return { username: spans[0] || '', displayName: spans[1] || '' };
   }
 
-  // Threads only keeps the posts near its scroll position in the page, so a
-  // post opened from further up or down the list may be unmounted. This
-  // scrolls Threads' (hidden) feed towards it until it is mounted again.
-  // feedOrder (post ids in feed order) says which way to go.
   async function revealLivePost(postId, feedOrder = [], timeoutMs = 10000) {
     const target = feedOrder.indexOf(postId);
-    // Multi-column home: the main column scrolls, not the window (see triggerFeedScrollLoad).
     const cols = getFeedColumns();
     const sc = (cols.length > 1 && getMainFeedColumn(cols)) || document.scrollingElement;
     const deadline = Date.now() + timeoutMs;
@@ -1533,7 +1460,6 @@
       sc.scrollTop += (up ? -0.8 : 0.8) * sc.clientHeight;
       await wait(250);
       found = findLivePostContainer(postId);
-      // At the top, or at the bottom with nothing more loading in.
       if (!found && sc.scrollTop === before) {
         await wait(600);
         found = findLivePostContainer(postId);
@@ -1543,8 +1469,6 @@
     return found;
   }
 
-  // The post's live container, scrolling Threads' feed to it if it was
-  // unmounted. Only feed posts (in feedOrder) can be scrolled back to.
   async function resolveLivePost(postId, feedOrder = []) {
     return findLivePostContainer(postId) ||
       (feedOrder.includes(postId) ? await revealLivePost(postId, feedOrder) : null);
@@ -1583,7 +1507,6 @@
   function searchShareRecipients(query) {
     const input = findShareDialog()?.querySelector('input[type="text"]');
     if (!input) return false;
-    // React tracks the value through the native setter.
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(query || ''));
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
@@ -1605,13 +1528,11 @@
     return Boolean(await waitFor(() => !findShareDialog(), 20, 100));
   }
 
-  // Sends the post to exactly one recipient, with an optional note.
   async function sendShareToRecipient(username, note) {
     const dlg = findShareDialog();
     if (!dlg) return { ok: false, reason: 'no-dialog' };
     const options = () => Array.from(dlg.querySelectorAll('[role="option"]'));
 
-    // Untick everyone else, then tick the target.
     for (const opt of options()) {
       if (opt.getAttribute('aria-selected') === 'true' && shareOptionInfo(opt).username !== username) opt.click();
     }
@@ -1639,8 +1560,6 @@
     } else if (!(await clearDmComposer(ready.box))) {
       return { ok: false, reason: 'composer-busy' };
     }
-    // Threads briefly pushes /messages while this dialog is open, so check the
-    // dialog itself rather than the URL.
     if (findShareDialog() !== dlg || !onlyTarget()) return { ok: false, reason: 'dialog-changed' };
 
     ready.sendBtn.click();
