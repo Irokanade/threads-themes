@@ -1798,11 +1798,13 @@ html.to-outlook-active::before {
   text-decoration: none;
 }
 
-.to-dm-quote:hover {
+.to-dm-quote:hover,
+.to-dm-reply:hover {
   background: var(--to-bg-hover);
 }
 
-.to-dm-quote-head {
+.to-dm-quote-head,
+.to-dm-reply-head {
   margin-bottom: 2px;
   font-size: 12px;
   color: var(--to-text-muted);
@@ -1821,16 +1823,6 @@ html.to-outlook-active::before {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.03);
   cursor: pointer;
-}
-
-.to-dm-reply:hover {
-  background: var(--to-bg-hover);
-}
-
-.to-dm-reply-head {
-  margin-bottom: 2px;
-  font-size: 12px;
-  color: var(--to-text-muted);
 }
 
 .to-dm-reply-text {
@@ -1931,6 +1923,29 @@ html.to-outlook-active::before {
   color: var(--to-text-primary);
 }
 
+.to-dm-latest {
+  position: absolute;
+  top: -40px;
+  right: 20px;
+  padding: 5px 12px;
+  border: 1px solid var(--to-border-light);
+  border-radius: 16px;
+  background: var(--to-bg-card);
+  color: var(--to-accent);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.to-dm-latest[hidden] {
+  display: none;
+}
+
+.to-dm-latest:hover {
+  background: var(--to-bg-hover);
+}
+
 .to-dm-note {
   margin-top: 6px;
   font-size: 12.5px;
@@ -1938,6 +1953,7 @@ html.to-outlook-active::before {
 }
 
 .to-dm-composer {
+  position: relative;
   flex-shrink: 0;
   padding: 10px 16px 12px;
   border-top: 1px solid var(--to-border);

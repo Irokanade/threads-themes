@@ -22,6 +22,25 @@
 
   // Minimal keyed reconciler. blocks: [{ key, html }], each html = one root element.
   // Unchanged blocks keep their DOM node; changed ones are swapped individually.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Ctrl / ⌘ + Enter submits a textarea (not mid-IME composition).
+  function bindSubmitShortcut(el, submit) {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    });
+  }
+
+  function setSendButtonBusy(btn, busy) {
+    if (!btn) return;
+    btn.disabled = busy;
+    const label = btn.querySelector('span');
+    if (label) label.textContent = busy ? '傳送中…' : '傳送';
+  }
+
   function patchKeyedChildren(container, blocks) {
     container.__toHtml = null; // invalidate setHtml cache for this container
     const existing = new Map();
@@ -197,7 +216,6 @@
       this.forward = null;
       this._fwdPoll = null;
       this._fwdSearchTimer = null;
-      this._fwdListJson = '';
 
       this.selectedPostId = null;
       this.bossSelectedId = 'boss-2';
@@ -265,6 +283,8 @@
 
     unmount() {
       this.stopActiveLiveVideo();
+      clearInterval(this._fwdPoll);
+      clearTimeout(this._fwdSearchTimer);
       document.removeEventListener('keydown', this._boundKeydown, true);
       document.removeEventListener('click', this._boundDocClick, true);
       if (this.root) {
@@ -633,7 +653,6 @@
         this.renderReadingPane();
         return;
       }
-      this._fwdListJson = '';
       clearInterval(this._fwdPoll);
       this._fwdPoll = setInterval(() => this.pollForwardRecipients(), 400);
       this.pollForwardRecipients();
@@ -657,8 +676,8 @@
         return;
       }
       const json = JSON.stringify(list);
-      if (json === this._fwdListJson && !f.loading) return;
-      this._fwdListJson = json;
+      if (json === f.listJson) return;
+      f.listJson = json;
       f.recipients = list;
       f.loading = false;
       this.renderForwardRecipients();
@@ -669,7 +688,6 @@
       this.forward = null;
       clearInterval(this._fwdPoll);
       clearTimeout(this._fwdSearchTimer);
-      this._fwdListJson = '';
       await window.TO_PARSER?.closeShareDialog();
     }
 
@@ -690,7 +708,7 @@
         const has = () => (P.getShareRecipients() || []).some((r) => r.username === target.username);
         if (!has()) {
           P.searchShareRecipients(target.username);
-          for (let i = 0; i < 30 && !has(); i++) await new Promise((r) => setTimeout(r, 100));
+          for (let i = 0; i < 30 && !has(); i++) await sleep(100);
         }
         res = await P.sendShareToRecipient(target.username, f.note);
       } catch (_) {
@@ -717,12 +735,7 @@
     }
 
     updateForwardState() {
-      const btn = this.root?.querySelector('.to-fwd-send');
-      if (!btn) return;
-      const sending = Boolean(this.forward?.sending);
-      btn.disabled = sending;
-      const label = btn.querySelector('span');
-      if (label) label.textContent = sending ? '傳送中…' : '傳送';
+      setSendButtonBusy(this.root?.querySelector('.to-fwd-send'), Boolean(this.forward?.sending));
     }
 
     renderForwardPane(pane) {
@@ -780,12 +793,7 @@
         note.addEventListener('input', () => {
           f.note = note.value;
         });
-        note.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
-            e.preventDefault();
-            this.sendForward();
-          }
-        });
+        bindSubmitShortcut(note, () => this.sendForward());
         search.focus();
       }
       this.renderForwardRecipients();
@@ -828,8 +836,12 @@
     ingestMessages(scraped, modeChanged) {
       const convs = scraped.conversations || [];
       // The list can be briefly empty while Threads re-renders: keep the last one.
-      const convChanged = convs.length > 0 && JSON.stringify(convs) !== JSON.stringify(this.dmConversations);
-      if (convChanged) this.dmConversations = convs;
+      const convJson = convs.length ? JSON.stringify(convs) : this._dmConvJson;
+      const convChanged = convJson !== this._dmConvJson;
+      if (convChanged) {
+        this.dmConversations = convs;
+        this._dmConvJson = convJson;
+      }
 
       const prevThreadId = this.dmThreadId;
       const prevThread = this.dmThread;
@@ -841,17 +853,14 @@
       if (this.dmOpeningId && this.dmOpeningId === this.dmThreadId && this.dmThread) {
         this.dmOpeningId = null;
       }
-      const threadChanged = prevThreadId !== this.dmThreadId ||
-        JSON.stringify(prevThread) !== JSON.stringify(this.dmThread);
+      const threadJson = this.dmThread === prevThread ? this._dmThreadJson : JSON.stringify(this.dmThread);
+      const threadChanged = prevThreadId !== this.dmThreadId || threadJson !== this._dmThreadJson;
+      this._dmThreadJson = threadJson;
 
       if (!this.root) return;
       // Arriving on /messages (folder click or a direct link): show the folder.
       if (modeChanged && this.activeFolder !== 'messages') {
-        this.activeRail = 'mail';
-        this.activeFolder = 'messages';
-        this.authorFilter = '';
-        this.topicFilter = null;
-        this.renderAll();
+        this.showMessagesFolder();
         return;
       }
       if (convChanged || modeChanged) {
@@ -867,12 +876,16 @@
       return this.dmConversations.filter((c) => `${c.name} ${c.preview}`.toLowerCase().includes(q));
     }
 
-    openMessagesFolder() {
+    showMessagesFolder() {
       this.activeRail = 'mail';
       this.activeFolder = 'messages';
       this.authorFilter = '';
       this.topicFilter = null;
       this.renderAll();
+    }
+
+    openMessagesFolder() {
+      this.showMessagesFolder();
       if (window.TO_PARSER && !window.TO_PARSER.isMessagesPage()) {
         if (window.TO_PARSER.navigateToMessages()) this.showToast('正在同步即時通訊…');
         setTimeout(() => window.TO_CONTENT?.forceRescrape(), 900);
@@ -955,11 +968,7 @@
     }
 
     updateDmComposerState() {
-      const btn = this.root?.querySelector('.to-dm-send');
-      if (!btn) return;
-      btn.disabled = this.dmSending;
-      const label = btn.querySelector('span');
-      if (label) label.textContent = this.dmSending ? '傳送中…' : '傳送';
+      setSendButtonBusy(this.root?.querySelector('#to-dm-input ~ .to-dm-composer-bar .to-dm-send'), this.dmSending);
     }
 
     startDmReply(key) {
@@ -1504,11 +1513,11 @@
           this.sendDm();
           break;
         case 'dm-load-older':
-          if (window.TO_PARSER?.loadOlderDmMessages()) {
-            this.showToast('正在載入較早的郵件…');
-            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 900);
-            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 2200);
-          }
+          this.moveDmWindow('older');
+          break;
+        case 'dm-latest':
+          this._dmStickBottom = true;
+          this.moveDmWindow('latest');
           break;
         case 'dm-reply-to':
           this.startDmReply(el.dataset.dmKey);
@@ -2779,6 +2788,7 @@
               <div class="to-replies-section to-dm-list" id="to-dm-list"></div>
             </div>
             <div class="to-dm-composer">
+              <button class="to-dm-latest" data-action="dm-latest" hidden>↓ 最新郵件</button>
               <div class="to-dm-replying" id="to-dm-replying" hidden></div>
               <textarea class="to-dm-input" id="to-dm-input" rows="3" placeholder="輸入回覆內容…"></textarea>
               <div class="to-dm-composer-bar">
@@ -2794,12 +2804,8 @@
           if (input.value) this.dmDrafts.set(threadId, input.value);
           else this.dmDrafts.delete(threadId);
         });
-        input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
-            e.preventDefault();
-            this.sendDm();
-          }
-        });
+        bindSubmitShortcut(input, () => this.sendDm());
+        pane.querySelector('#to-dm-scroll').addEventListener('scroll', () => this.onDmScroll(), { passive: true });
         this.updateDmComposerState();
         this.renderDmReplying();
       }
@@ -2815,8 +2821,7 @@
       const scroller = pane.querySelector('#to-dm-scroll');
       const list = pane.querySelector('#to-dm-list');
       const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-      const prevHeight = scroller.scrollHeight;
-      const prevFirstKey = list.querySelector('[data-to-key^="m:"]')?.dataset.toKey || '';
+      const anchor = this.dmScrollAnchor(scroller, list);
 
       if (!thread) {
         setHtml(list, `<div class="to-reply-card" style="color:var(--to-text-muted)">正在從伺服器擷取對話內容，請稍候…</div>`);
@@ -2827,22 +2832,64 @@
           key: 'older',
           html: `<div class="to-dm-older"><button class="to-expand-sub-btn" data-action="dm-load-older">${thread.isLoadingOlder ? '正在載入較早的郵件…' : '載入較早的郵件'}</button></div>`
         }];
+        this._dmAvatarColor = conv?.avatarColor;
         for (const m of thread.messages) {
           blocks.push({ key: `m:${m.key}`, html: this.renderDmMessageHtml(m, thread, title) });
         }
         patchKeyedChildren(list, blocks);
       }
 
-      if (this._dmStickBottom || nearBottom) {
+      const atLatest = !thread || thread.atLatest !== false;
+      if (this._dmStickBottom || (nearBottom && atLatest)) {
         scroller.scrollTop = scroller.scrollHeight;
-        if (thread) this._dmStickBottom = false;
-      } else {
-        // Older messages were added above: keep the visible ones in place.
-        const firstKey = list.querySelector('[data-to-key^="m:"]')?.dataset.toKey || '';
-        if (prevFirstKey && firstKey !== prevFirstKey) {
-          scroller.scrollTop += scroller.scrollHeight - prevHeight;
-        }
+        if (thread && atLatest) this._dmStickBottom = false;
+      } else if (anchor) {
+        // Threads swapped messages in or out around the window: keep the one
+        // being read where it was.
+        const el = list.querySelector(`[data-to-key="${CSS.escape(anchor.key)}"]`);
+        if (el) scroller.scrollTop += el.getBoundingClientRect().top - anchor.top;
       }
+      this.updateDmLatestButton();
+    }
+
+    // The first message visible at the top of the pane, and where it sits.
+    dmScrollAnchor(scroller, list) {
+      const top = scroller.getBoundingClientRect().top;
+      for (const el of list.children) {
+        if (!el.dataset.toKey?.startsWith('m:')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.bottom > top) return { key: el.dataset.toKey, top: r.top };
+      }
+      return null;
+    }
+
+    // Our pane shows the messages Threads currently renders, so reaching
+    // either end of it moves Threads' chat window that way.
+    onDmScroll() {
+      const s = this.root?.querySelector('#to-dm-scroll');
+      const thread = this.dmThread;
+      this.updateDmLatestButton();
+      if (!s || !thread || this._dmMoving) return;
+      const fromBottom = s.scrollHeight - s.scrollTop - s.clientHeight;
+      if (s.scrollTop < 120) this.moveDmWindow('older');
+      else if (fromBottom < 120 && thread.atLatest === false) this.moveDmWindow('newer');
+    }
+
+    moveDmWindow(direction) {
+      if (this._dmMoving || !window.TO_PARSER?.scrollDmThread(direction)) return;
+      this._dmMoving = true;
+      setTimeout(() => {
+        this._dmMoving = false;
+        window.TO_CONTENT?.forceRescrape();
+      }, 350);
+    }
+
+    updateDmLatestButton() {
+      const btn = this.root?.querySelector('.to-dm-latest');
+      const s = this.root?.querySelector('#to-dm-scroll');
+      if (!btn || !s) return;
+      const awayFromEnd = s.scrollHeight - s.scrollTop - s.clientHeight > s.clientHeight;
+      btn.hidden = !this.dmThread || (this.dmThread.atLatest !== false && !awayFromEnd);
     }
 
     // Finds the message a reply quotes, scrolls to it and flashes it. If it
@@ -2868,7 +2915,7 @@
         const found = await window.TO_PARSER?.revealDmOriginal(q);
         if (this.dmThreadId !== threadId) return;
         window.TO_CONTENT?.forceRescrape();
-        await new Promise((r) => setTimeout(r, 300));
+        await sleep(300);
         // The reply itself may have scrolled out of Threads' window by now, so search everything.
         if (!(found && this.flashDmOriginal(q, -1))) this.showToast('找不到原始郵件');
       } finally {
@@ -2879,11 +2926,7 @@
     // Searches backwards from the reply at beforeIdx (-1: from the newest).
     flashDmOriginal(q, beforeIdx) {
       const msgs = this.dmThread?.messages || [];
-      const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
-      const qText = norm(q.text).replace(/(…|\.\.\.)$/, '');
-      const isOriginal = (m) => (q.post
-        ? m.sharedPosts.some((p) => p.url && p.url === q.post.url)
-        : Boolean(qText) && norm(m.text).startsWith(qText));
+      const isOriginal = (m) => window.TO_PARSER?.isDmOriginalOf(m, q);
       let target = null;
       for (let i = (beforeIdx < 0 ? msgs.length : beforeIdx) - 1; i >= 0 && !target; i--) {
         if (isOriginal(msgs[i])) target = msgs[i];
@@ -2941,7 +2984,7 @@
           <div class="to-reply-card to-dm-msg ${m.isMine ? 'mine' : ''}">
             <div class="to-reply-header">
               <div class="to-reply-author">
-                <span class="to-reply-avatar" style="background:${m.isMine ? '#0f6cbd' : (this.dmConversations.find((c) => c.id === thread.id)?.avatarColor || '#1b4d7a')}">${escapeHtml((name[0] || 'U').toUpperCase())}</span>
+                <span class="to-reply-avatar" style="background:${m.isMine ? '#0f6cbd' : (this._dmAvatarColor || '#1b4d7a')}">${escapeHtml((name[0] || 'U').toUpperCase())}</span>
                 <div class="to-reply-author-meta">
                   <span class="to-sender-name" style="font-size:13px">${escapeHtml(name)}</span>
                   <span class="to-sender-email" style="font-size:12px">&lt;${escapeHtml(email)}&gt;</span>

@@ -656,19 +656,21 @@
   // the extra columns would otherwise leak into the inbox.
   const MAIN_FEED_TITLE_RE = /^(為你推薦|追蹤中|首頁|For you|Following|Home)$/i;
 
+  // The nearest ancestor (or el itself) that scrolls with more than slack px to spare.
+  function findScrollParent(el, slack = 0) {
+    for (let cur = el; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+      const oy = getComputedStyle(cur).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + slack) return cur;
+    }
+    return null;
+  }
+
   function getFeedColumns() {
     const cols = new Set();
     for (const post of document.querySelectorAll('[data-pressable-container="true"]')) {
       if (post.closest('#to-outlook-root')) continue;
-      let cur = post.parentElement;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
-        const oy = getComputedStyle(cur).overflowY;
-        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 50) {
-          cols.add(cur);
-          break;
-        }
-        cur = cur.parentElement;
-      }
+      const col = findScrollParent(post.parentElement, 50);
+      if (col) cols.add(col);
     }
     // The single-column home's right sidebar (趨勢 / 追蹤建議) also scrolls and holds
     // [data-pressable-container]: it is never a feed column.
@@ -712,9 +714,13 @@
     });
   }
 
-  function getPostDetailIdFromUrl() {
-    const m = location.pathname.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
+  function postIdFromHref(href) {
+    const m = String(href || '').match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/);
     return m ? m[1] : null;
+  }
+
+  function getPostDetailIdFromUrl() {
+    return postIdFromHref(location.pathname);
   }
 
   const EXPAND_REPLY_RE = /^(顯示回覆|顯示更多回覆|查看回覆|顯示\s*\d+\s*則回覆|查看其他.*回覆|View replies|View more replies|Show replies|View \d+ more repl|Show \d+ more repl)/i;
@@ -928,15 +934,17 @@
     return /^\/messages(\/|$)/.test(location.pathname);
   }
 
-  function getDmThreadIdFromUrl() {
-    const m = location.pathname.match(/^\/messages\/t\/([^/?#]+)/);
-    return m ? m[1] : null;
-  }
-
   function dmIdFromHref(href) {
     const m = String(href || '').match(/^\/messages\/t\/([^/?#]+)/);
     return m ? m[1] : null;
   }
+
+  function getDmThreadIdFromUrl() {
+    return dmIdFromHref(location.pathname);
+  }
+
+  // Our own UI and nodes React keeps around hidden are not Threads' live page.
+  const isLiveNode = (el) => !el.closest('#to-outlook-root') && !el.closest('[hidden]');
 
   function hashString(str) {
     let h = 5381;
@@ -950,30 +958,28 @@
 
   function findDmGrid() {
     return Array.from(document.querySelectorAll('[role="grid"]')).find((g) =>
-      !g.closest('#to-outlook-root') &&
-      !g.closest('[hidden]') &&
-      g.querySelector('[role="gridcell"], [role="status"]')
+      isLiveNode(g) && g.querySelector('[role="gridcell"], [role="status"]')
     ) || null;
   }
 
   // The thread's composer: the editable textbox that shares an ancestor with the grid.
   function findDmComposer(grid = findDmGrid()) {
     if (!grid) return null;
-    const boxes = Array.from(document.querySelectorAll('[role="textbox"][contenteditable="true"]'))
-      .filter((el) => !el.closest('#to-outlook-root') && !el.closest('[hidden]'));
-    return boxes.find((box) => {
+    const sharesAncestor = (box) => {
       let cur = box.parentElement;
       for (let i = 0; i < 14 && cur && cur !== document.body; i++, cur = cur.parentElement) {
         if (cur.contains(grid)) return true;
       }
       return false;
-    }) || null;
+    };
+    return Array.from(document.querySelectorAll('[role="textbox"][contenteditable="true"]'))
+      .find((box) => isLiveNode(box) && sharesAncestor(box)) || null;
   }
 
   function scrapeDmConversations() {
     const byId = new Map();
     for (const a of document.querySelectorAll(DM_LINK_SEL)) {
-      if (a.closest('#to-outlook-root') || a.closest('[hidden]')) continue;
+      if (!isLiveNode(a)) continue;
       const id = dmIdFromHref(a.getAttribute('href'));
       // Conversation rows carry an avatar; the left nav's 私訊 link (same href) does not.
       if (!id || byId.has(id) || !a.querySelector('img')) continue;
@@ -1029,16 +1035,22 @@
       .find((b) => /原始訊息|原始消息|original message/i.test(b.getAttribute('aria-label') || '')) || null;
   }
 
-  function parseDmMessage(cell) {
+  // The bubble's own text lines (not the hover toolbar, cards or the quote button).
+  function dmMessageTexts(row, cell) {
+    return Array.from(row.querySelectorAll('span[dir="auto"]'))
+      .filter((s) => !s.querySelector('span[dir="auto"]') && isDmMessageText(s, row, cell))
+      .map((s) => (s.textContent || '').trim())
+      .filter(Boolean);
+  }
+
+  // prevCell / nextCell are the neighbouring messages' cells, which bound the
+  // message's own wrapper.
+  function parseDmMessage(cell, prevCell, nextCell) {
     const row = cell.parentElement;
     if (!row) return null;
     const justify = getComputedStyle(row).justifyContent;
     const isMine = justify === 'flex-end' || justify === 'end' || justify === 'right';
-
-    const texts = Array.from(row.querySelectorAll('span[dir="auto"]'))
-      .filter((s) => !s.querySelector('span[dir="auto"]') && isDmMessageText(s, row, cell))
-      .map((s) => (s.textContent || '').trim())
-      .filter(Boolean);
+    const texts = dmMessageTexts(row, cell);
 
     // A reply carries a 「前往原始訊息」 button with the quoted message: plain
     // text, or the post card the reply was about.
@@ -1051,12 +1063,13 @@
         : { text: (quoteBtn.innerText || '').trim(), post: null };
     }
 
+    const inBubble = (el) => !cell.contains(el) && !quoteBtn?.contains(el);
     const sharedPosts = Array.from(row.querySelectorAll('a[href*="/post/"]'))
-      .filter((a) => !cell.contains(a) && !(quoteBtn && quoteBtn.contains(a)))
+      .filter(inBubble)
       .map(parseDmSharedPost);
 
     const linkCards = Array.from(row.querySelectorAll('a[href^="http"]'))
-      .filter((a) => !cell.contains(a) && !(quoteBtn && quoteBtn.contains(a)))
+      .filter(inBubble)
       .map((a) => ({
         href: a.getAttribute('href'),
         title: textLinesOf(a).slice(0, 2).join(' — ')
@@ -1065,18 +1078,19 @@
 
     // Attachments: real images in the bubble, not avatars / shared-post or link-card thumbnails.
     const images = Array.from(row.querySelectorAll('img'))
-      .filter((img) => !cell.contains(img) && !img.closest('a[href]') && img.src)
-      .filter((img) => !(quoteBtn && quoteBtn.contains(img)))
+      .filter((img) => inBubble(img) && !img.closest('a[href]') && img.src)
       .filter((img) => img.getBoundingClientRect().width >= 48)
       .map((img) => ({ src: img.currentSrc || img.src, alt: img.alt || '' }));
     const videoCount = Array.from(row.querySelectorAll('video')).filter((v) => !cell.contains(v)).length;
 
     // Date separators sit above the row and read-status lines below it, both
-    // inside the message's own wrapper (the largest ancestor with one gridcell).
+    // inside the message's own wrapper: the largest ancestor holding no other
+    // message's cell. Cells are in document order, so the neighbours suffice.
     let wrapper = row;
     while (
       wrapper.parentElement &&
-      wrapper.parentElement.querySelectorAll('[role="gridcell"]').length === 1
+      !(prevCell && wrapper.parentElement.contains(prevCell)) &&
+      !(nextCell && wrapper.parentElement.contains(nextCell))
     ) {
       wrapper = wrapper.parentElement;
     }
@@ -1118,8 +1132,10 @@
   function parseDmGrid(grid) {
     const seen = new Map();
     const out = [];
-    for (const cell of grid.querySelectorAll('[role="gridcell"]')) {
-      const msg = parseDmMessage(cell);
+    const cells = Array.from(grid.querySelectorAll('[role="gridcell"]'));
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      const msg = parseDmMessage(cell, cells[i - 1], cells[i + 1]);
       if (!msg) continue;
       // Older messages load in above, so keys come from content, not position.
       const base = hashString(JSON.stringify([msg.isMine, msg.text, msg.replyTo, msg.sharedPosts, msg.images.length, msg.dateLabel]));
@@ -1130,18 +1146,23 @@
     return out;
   }
 
+  // A quote preview may be cut short with an ellipsis.
+  const quotePrefix = (s) => normText(s).replace(/(…|\.\.\.)$/, '');
+
   function isDmOriginalOf(msg, replyTo) {
     if (replyTo.post) return msg.sharedPosts.some((p) => p.url && p.url === replyTo.post.url);
-    const q = normText(replyTo.text).replace(/(…|\.\.\.)$/, '');
+    const q = quotePrefix(replyTo.text);
     return Boolean(q) && normText(msg.text).startsWith(q);
   }
 
-  function findDmScroller(grid) {
-    for (let cur = grid; cur && cur !== document.body; cur = cur.parentElement) {
-      const oy = getComputedStyle(cur).overflowY;
-      if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight) return cur;
-    }
-    return null;
+  // The cell of the rendered message a reply quotes. A text quote only needs
+  // each bubble's text, not a full parse.
+  function findRenderedDmOriginal(grid, replyTo) {
+    if (replyTo.post) return parseDmGrid(grid).find((m) => isDmOriginalOf(m.msg, replyTo))?.cell || null;
+    return Array.from(grid.querySelectorAll('[role="gridcell"]')).find((cell) =>
+      cell.parentElement &&
+      isDmOriginalOf({ text: dmMessageTexts(cell.parentElement, cell).join('\n') }, replyTo)
+    ) || null;
   }
 
   // Brings the message a reply quotes into Threads' rendered window. Threads
@@ -1152,15 +1173,15 @@
   // original is rendered, false at the start of the chat or after timeoutMs.
   async function revealDmOriginal(replyTo, timeoutMs = 25000) {
     const grid = findDmGrid();
-    const scroller = findDmScroller(grid);
+    const scroller = findScrollParent(grid);
     if (!grid || !scroller || !replyTo) return false;
     const deadline = Date.now() + timeoutMs;
     let idleAtTop = 0;
     while (Date.now() < deadline) {
       if (!grid.isConnected) return false;
-      const hit = parseDmGrid(grid).find((m) => isDmOriginalOf(m.msg, replyTo));
+      const hit = findRenderedDmOriginal(grid, replyTo);
       if (hit) {
-        hit.cell.parentElement?.scrollIntoView({ block: 'center' });
+        hit.parentElement?.scrollIntoView({ block: 'center' });
         return true;
       }
       if (scroller.scrollTop <= 0) {
@@ -1168,21 +1189,25 @@
         if (!grid.querySelector('[role="status"]') && ++idleAtTop > 6) return false;
       } else {
         idleAtTop = 0;
-        scroller.scrollTop = Math.max(0, scroller.scrollTop - scroller.clientHeight * 0.8);
+        scrollDmThread('older');
       }
       await wait(250);
     }
     return false;
   }
 
+  const dmHeaderCache = new Map();
+
   function scrapeDmThread(threadId) {
     const grid = findDmGrid();
     if (!grid) return null;
 
-    // Header: the profile link above the grid holds the display name (bold) and handle.
-    let title = '';
-    let handle = '';
-    let scope = grid.parentElement;
+    // Header: the profile link above the grid holds the display name (bold) and
+    // handle. It doesn't change within a thread, so it is looked up once.
+    const cached = dmHeaderCache.get(threadId);
+    let title = cached?.title || '';
+    let handle = cached?.handle || '';
+    let scope = cached ? null : grid.parentElement;
     for (let i = 0; i < 10 && scope && scope !== document.body; i++, scope = scope.parentElement) {
       const link = Array.from(scope.querySelectorAll('a[href^="/@"]')).find((a) =>
         !a.closest(DM_LINK_SEL) &&
@@ -1193,6 +1218,7 @@
           .map((s) => (s.textContent || '').trim()).filter(Boolean);
         title = spans[0] || '';
         handle = (link.getAttribute('href') || '').replace(/^\/@/, '').split(/[/?#]/)[0];
+        if (title && handle) dmHeaderCache.set(threadId, { title, handle });
         break;
       }
     }
@@ -1204,7 +1230,8 @@
       title,
       handle,
       messages,
-      isLoadingOlder: Boolean(grid.querySelector('[role="status"]'))
+      isLoadingOlder: Boolean(grid.querySelector('[role="status"]')),
+      atLatest: isDmAtLatest(grid)
     };
   }
 
@@ -1246,14 +1273,37 @@
     return false;
   }
 
-  function loadOlderDmMessages() {
-    const scroller = findDmScroller(findDmGrid());
+  // Threads renders only the ~20 messages around its chat's scroll position,
+  // and our pane shows exactly those, so moving through the chat means moving
+  // Threads' window: 'older' / 'newer' by a little under a screen (so the
+  // windows overlap), 'latest' to the end. Older pages load in at the top.
+  function scrollDmThread(direction) {
+    const scroller = findScrollParent(findDmGrid());
     if (!scroller) return false;
-    scroller.scrollTop = 0;
+    if (direction === 'latest') scroller.scrollTop = scroller.scrollHeight;
+    else scroller.scrollTop += (direction === 'older' ? -0.8 : 0.8) * scroller.clientHeight;
     return true;
   }
 
+  function isDmAtLatest(grid) {
+    const scroller = findScrollParent(grid);
+    return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+  }
+
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Polls fn every ms, up to tries times; resolves its first truthy result, or null.
+  async function waitFor(fn, tries, ms) {
+    for (let i = 0; i < tries; i++) {
+      await wait(ms);
+      const v = fn();
+      if (v) return v;
+    }
+    return null;
+  }
+
+  const SEND_BTN_RE = /^(傳送|發送|送出|Send)$/i;
+  const isSendBtn = (b) => SEND_BTN_RE.test((b.textContent || '').trim());
   const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
   function placeCaretAtEnd(el) {
@@ -1373,13 +1423,9 @@
     const btn = hit && dmReplyButton(hit.cell);
     if (!btn) return 'reply-target-missing';
     btn.click();
-    let banner = null;
-    for (let i = 0; i < 30 && !banner; i++) {
-      await wait(50);
-      banner = findDmReplyBanner(box, grid);
-    }
+    const banner = await waitFor(() => findDmReplyBanner(box, grid), 30, 50);
     if (!banner) return 'no-reply-banner';
-    const a = normText(banner.preview).replace(/(…|\.\.\.)$/, '');
+    const a = quotePrefix(banner.preview);
     const b = normText(hit.msg.text);
     // Messages without text (a post, a photo) show a generic preview.
     if (a && b && !b.startsWith(a) && !a.startsWith(b)) {
@@ -1417,38 +1463,26 @@
   }
 
   async function typeAndSendDm(box, grid, clean, expectedThreadId, isReply) {
-
+    const fail = async (reason) => {
+      await clearDmComposer(box);
+      return { ok: false, reason };
+    };
     const before = new Set(composerButtons(box, grid));
     if (!(await typeIntoLexical(box, clean))) return { ok: false, reason: 'text-mismatch' };
 
-    let sendBtn = null;
-    for (let i = 0; i < 20 && !sendBtn; i++) {
-      await wait(50);
+    // The send button only exists while the composer has text.
+    const sendBtn = await waitFor(() => {
       const now = composerButtons(box, grid);
-      // The send button only exists while the composer has text.
-      sendBtn = now.find((b) => !before.has(b) && !b.closest('[role="gridcell"]')) ||
-        now.find((b) => /^(傳送|發送|送出|Send)$/i.test((b.textContent || '').trim()));
-    }
-
-    if (!sendBtn) {
-      await clearDmComposer(box);
-      return { ok: false, reason: 'no-send-button' };
-    }
-    if (getDmThreadIdFromUrl() !== expectedThreadId) {
-      await clearDmComposer(box);
-      return { ok: false, reason: 'thread-changed' };
-    }
-    if (isReply !== Boolean(findDmReplyBanner(box, grid))) {
-      await clearDmComposer(box);
-      return { ok: false, reason: 'no-reply-banner' };
-    }
+      return now.find((b) => !before.has(b) && !b.closest('[role="gridcell"]')) || now.find(isSendBtn);
+    }, 20, 50);
+    if (!sendBtn) return fail('no-send-button');
+    if (getDmThreadIdFromUrl() !== expectedThreadId) return fail('thread-changed');
+    if (isReply !== Boolean(findDmReplyBanner(box, grid))) return fail('no-reply-banner');
 
     sendBtn.click();
-    for (let i = 0; i < 40; i++) {
-      await wait(50);
-      if (!normText(box.textContent)) return { ok: true };
-    }
-    return { ok: false, reason: 'not-confirmed' };
+    return (await waitFor(() => !normText(box.textContent), 40, 50))
+      ? { ok: true }
+      : { ok: false, reason: 'not-confirmed' };
   }
 
   // ================= FORWARD (分享 → 私訊) =================
@@ -1484,23 +1518,26 @@
   // feedOrder (post ids in feed order) says which way to go.
   async function revealLivePost(postId, feedOrder = [], timeoutMs = 10000) {
     const target = feedOrder.indexOf(postId);
+    // Multi-column home: the main column scrolls, not the window (see triggerFeedScrollLoad).
+    const cols = getFeedColumns();
+    const sc = (cols.length > 1 && getMainFeedColumn(cols)) || document.scrollingElement;
     const deadline = Date.now() + timeoutMs;
     let found = findLivePostContainer(postId);
     while (!found && Date.now() < deadline) {
       const mounted = Array.from(document.querySelectorAll('a[href*="/post/"]'))
         .filter((a) => !a.closest('#to-outlook-root') && a.querySelector('time'))
-        .map((a) => feedOrder.indexOf((a.getAttribute('href') || '').split('/post/')[1]?.split(/[/?#]/)[0]))
+        .map((a) => feedOrder.indexOf(postIdFromHref(a.getAttribute('href'))))
         .filter((i) => i >= 0);
       const up = target < 0 || !mounted.length || target < Math.min(...mounted);
-      const before = window.scrollY;
-      window.scrollBy(0, (up ? -1 : 1) * window.innerHeight * 0.8);
+      const before = sc.scrollTop;
+      sc.scrollTop += (up ? -0.8 : 0.8) * sc.clientHeight;
       await wait(250);
       found = findLivePostContainer(postId);
       // At the top, or at the bottom with nothing more loading in.
-      if (!found && window.scrollY === before) {
+      if (!found && sc.scrollTop === before) {
         await wait(600);
         found = findLivePostContainer(postId);
-        if (!found && window.scrollY === before && (up || document.scrollingElement.scrollHeight <= before + window.innerHeight + 2)) break;
+        if (!found && sc.scrollTop === before && (up || sc.scrollHeight <= before + sc.clientHeight + 2)) break;
       }
     }
     return found;
@@ -1514,11 +1551,7 @@
       .find((b) => isOwnedBy(b, container) && /^(Share|分享)/i.test(getSvgActionLabel(b)));
     if (!btn) return { ok: false, reason: 'no-share-button' };
     btn.click();
-    for (let i = 0; i < 40; i++) {
-      await wait(100);
-      if (findShareDialog()) return { ok: true };
-    }
-    return { ok: false, reason: 'no-dialog' };
+    return (await waitFor(findShareDialog, 40, 100)) ? { ok: true } : { ok: false, reason: 'no-dialog' };
   }
 
   function getShareRecipients() {
@@ -1562,11 +1595,7 @@
     const btn = dlg.querySelector('header [role="button"]') ||
       shareDialogButtons(dlg).find((b) => /^(取消|關閉|Cancel|Close)$/i.test((b.textContent || '').trim()));
     btn?.click();
-    for (let i = 0; i < 20; i++) {
-      await wait(100);
-      if (!findShareDialog()) return true;
-    }
-    return false;
+    return Boolean(await waitFor(() => !findShareDialog(), 20, 100));
   }
 
   // Sends the post to exactly one recipient, with an optional note.
@@ -1584,41 +1613,33 @@
     const before = new Set(shareDialogButtons(dlg));
     if (target.getAttribute('aria-selected') !== 'true') target.click();
 
-    let box = null;
-    let sendBtn = null;
-    for (let i = 0; i < 30 && !(box && sendBtn); i++) {
-      await wait(100);
-      box = dlg.querySelector('[role="textbox"][contenteditable="true"]');
+    const onlyTarget = () => {
+      const selected = options().filter((o) => o.getAttribute('aria-selected') === 'true');
+      return selected.length === 1 && shareOptionInfo(selected[0]).username === username;
+    };
+    const ready = await waitFor(() => {
+      const box = dlg.querySelector('[role="textbox"][contenteditable="true"]');
       const now = shareDialogButtons(dlg);
-      sendBtn = now.find((b) => !before.has(b) && /^(發送|傳送|送出|Send)$/i.test((b.textContent || '').trim())) ||
-        now.find((b) => /^(發送|傳送|送出|Send)$/i.test((b.textContent || '').trim()));
-    }
-    const selected = options().filter((o) => o.getAttribute('aria-selected') === 'true');
-    if (!box || !sendBtn) return { ok: false, reason: 'no-send-button' };
-    if (selected.length !== 1 || shareOptionInfo(selected[0]).username !== username) {
-      return { ok: false, reason: 'recipient-mismatch' };
-    }
+      const sendBtn = now.find((b) => !before.has(b) && isSendBtn(b)) || now.find(isSendBtn);
+      return box && sendBtn && { box, sendBtn };
+    }, 30, 100);
+    if (!ready) return { ok: false, reason: 'no-send-button' };
+    if (!onlyTarget()) return { ok: false, reason: 'recipient-mismatch' };
 
     const cleanNote = String(note || '').replace(/\r\n?/g, '\n').trim();
     if (cleanNote) {
-      if (!(await typeIntoLexical(box, cleanNote))) return { ok: false, reason: 'text-mismatch' };
-    } else if (!(await clearDmComposer(box))) {
+      if (!(await typeIntoLexical(ready.box, cleanNote))) return { ok: false, reason: 'text-mismatch' };
+    } else if (!(await clearDmComposer(ready.box))) {
       return { ok: false, reason: 'composer-busy' };
     }
     // Threads briefly pushes /messages while this dialog is open, so check the
     // dialog itself rather than the URL.
-    const stillSelected = options().filter((o) => o.getAttribute('aria-selected') === 'true');
-    if (findShareDialog() !== dlg || stillSelected.length !== 1 ||
-        shareOptionInfo(stillSelected[0]).username !== username) {
-      return { ok: false, reason: 'dialog-changed' };
-    }
+    if (findShareDialog() !== dlg || !onlyTarget()) return { ok: false, reason: 'dialog-changed' };
 
-    sendBtn.click();
-    for (let i = 0; i < 40; i++) {
-      await wait(100);
-      if (!document.contains(dlg) || !findShareDialog()) return { ok: true };
-    }
-    return { ok: false, reason: 'not-confirmed' };
+    ready.sendBtn.click();
+    return (await waitFor(() => !document.contains(dlg) || !findShareDialog(), 40, 100))
+      ? { ok: true }
+      : { ok: false, reason: 'not-confirmed' };
   }
 
   function scrapePage() {
@@ -1908,10 +1929,10 @@
     followSidebarSuggestion,
     getLiveVideo,
     isMessagesPage,
-    getDmThreadIdFromUrl,
+    isDmOriginalOf,
     navigateToMessages,
     openDmConversation,
-    loadOlderDmMessages,
+    scrollDmThread,
     revealDmOriginal,
     sendDmMessage,
     openShareDialog,

@@ -1031,7 +1031,8 @@ html.to-theme-gmail .to-dm-quote {
   border-left-color: #c4c7c5;
 }
 
-html.to-theme-gmail .to-dm-quote:hover {
+html.to-theme-gmail .to-dm-quote:hover,
+html.to-theme-gmail .to-dm-reply:hover {
   background: #eef2f9;
 }
 
@@ -1075,10 +1076,6 @@ html.to-theme-gmail .to-dm-reply {
   border-left-color: #0b57d0;
 }
 
-html.to-theme-gmail .to-dm-reply:hover {
-  background: #eef2f9;
-}
-
 html.to-theme-gmail .to-dm-reply-open {
   color: #0b57d0;
 }
@@ -1096,4 +1093,11 @@ html.to-theme-gmail .to-dm-reply-btn:hover {
 html.to-theme-gmail .to-dm-replying {
   background: #f8fafd;
   border-left-color: #0b57d0;
+}
+
+html.to-theme-gmail .to-dm-latest {
+  background: #fff;
+  border-color: #c4c7c5;
+  color: #0b57d0;
+  box-shadow: 0 1px 3px rgba(60, 64, 67, 0.3);
 }
