@@ -1543,9 +1543,16 @@
     return found;
   }
 
+  // The post's live container, scrolling Threads' feed to it if it was
+  // unmounted. Only feed posts (in feedOrder) can be scrolled back to.
+  async function resolveLivePost(postId, feedOrder = []) {
+    return findLivePostContainer(postId) ||
+      (feedOrder.includes(postId) ? await revealLivePost(postId, feedOrder) : null);
+  }
+
   async function openShareDialog(postId, feedOrder) {
     if (findShareDialog()) return { ok: true };
-    const container = findLivePostContainer(postId) || await revealLivePost(postId, feedOrder);
+    const container = await resolveLivePost(postId, feedOrder);
     if (!container) return { ok: false, reason: 'detached' };
     const btn = Array.from(container.querySelectorAll('[role="button"], button'))
       .find((b) => isOwnedBy(b, container) && /^(Share|分享)/i.test(getSvgActionLabel(b)));
@@ -1746,9 +1753,9 @@
     };
   }
 
-  function triggerAction(postId, actionType) {
-    const container = liveNodeMap.get(postId);
-    if (!container || !document.contains(container)) return { ok: false, reason: 'detached' };
+  async function triggerAction(postId, actionType, feedOrder) {
+    const container = await resolveLivePost(postId, feedOrder);
+    if (!container) return { ok: false, reason: 'detached' };
 
     const actions = extractActions(container);
     const btn =

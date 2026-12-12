@@ -208,6 +208,7 @@
       this.dmDrafts = new Map(); // threadId -> unsent reply text
       this.dmRevealed = new Set(); // `${threadId}:${messageKey}` with images unblurred
       this.dmReplyTo = null; // { threadId, key, name, preview }: the message being replied to
+      this._pendingPostActions = new Set(); // `${type}:${postId}` clicks still being carried out
       this.dmSending = false;
       this._dmStickBottom = true;
 
@@ -628,6 +629,26 @@
     isSideFolder() {
       return !this.bossMode && this.activeRail === 'mail' &&
         (this.activeFolder === 'trending' || this.activeFolder === 'suggested');
+    }
+
+    // Clicks the post's like / repost button in Threads, scrolling Threads'
+    // feed back to the post first if it was unmounted. Clicks on a post whose
+    // action is still on its way are dropped, so a like can't toggle twice.
+    async runPostAction(postId, type, okMsg, failMsg) {
+      const key = `${type}:${postId}`;
+      if (!postId || this._pendingPostActions.has(key)) return;
+      this._pendingPostActions.add(key);
+      try {
+        const res = await window.TO_PARSER?.triggerAction(postId, type, this.feedOrder);
+        if (res?.ok) {
+          this.showToast(okMsg);
+          setTimeout(() => window.TO_CONTENT?.forceRescrape(), 400);
+        } else {
+          this.showToast(res?.reason === 'detached' ? '這篇貼文已不在 Threads 頁面上，請重新整理後再試' : failMsg);
+        }
+      } finally {
+        this._pendingPostActions.delete(key);
+      }
     }
 
     async startForward(postId) {
@@ -1644,30 +1665,16 @@
           e.stopPropagation();
           this.stepLightbox(1);
           break;
-        case 'like-post': {
-          const postId = el.dataset.postId;
-          if (this.bossMode) return;
-          const res = window.TO_PARSER?.triggerAction(postId, 'like');
-          if (res?.ok) {
-            this.showToast('已同步讚狀態至 Threads');
-            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 350);
-          } else {
-            this.showToast('請確認已在 Threads 登入後再互動');
+        case 'like-post':
+          if (!this.bossMode) {
+            this.runPostAction(el.dataset.postId, 'like', '已同步讚狀態至 Threads', '請確認已在 Threads 登入後再互動');
           }
           break;
-        }
-        case 'repost-post': {
-          const postId = el.dataset.postId;
-          if (this.bossMode) return;
-          const res = window.TO_PARSER?.triggerAction(postId, 'repost');
-          if (res?.ok) {
-            this.showToast('已觸發 Threads 轉發');
-            setTimeout(() => window.TO_CONTENT?.forceRescrape(), 400);
-          } else {
-            this.showToast('請先開啟原始貼文或登入 Threads');
+        case 'repost-post':
+          if (!this.bossMode) {
+            this.runPostAction(el.dataset.postId, 'repost', '已觸發 Threads 轉發', '請先開啟原始貼文或登入 Threads');
           }
           break;
-        }
         case 'load-replies': {
           const postId = el.dataset.postId;
           const post = this.feedPosts.get(postId);
