@@ -1050,3 +1050,50 @@ html.to-theme-gmail .to-dm-send {
   border-radius: 18px;
   font-weight: 500;
 }
+
+/* ---------- 轉寄 ---------- */
+html.to-theme-gmail .to-fwd-to input {
+  color: #1f1f1f;
+}
+
+html.to-theme-gmail .to-fwd-chip {
+  background: #e8f0fe;
+  color: #1f1f1f;
+}
+
+html.to-theme-gmail .to-fwd-results {
+  border-color: #e0e0e0;
+  border-radius: 8px;
+}
+
+html.to-theme-gmail .to-fwd-row.selected {
+  background: #c2dbff;
+}
+
+html.to-theme-gmail .to-dm-reply {
+  background: #f8fafd;
+  border-left-color: #0b57d0;
+}
+
+html.to-theme-gmail .to-dm-reply:hover {
+  background: #eef2f9;
+}
+
+html.to-theme-gmail .to-dm-reply-open {
+  color: #0b57d0;
+}
+
+html.to-theme-gmail .to-dm-reply-btn {
+  border-color: #c4c7c5;
+  color: #444746;
+}
+
+html.to-theme-gmail .to-dm-reply-btn:hover {
+  background: #f1f3f4;
+  color: #1f1f1f;
+}
+
+html.to-theme-gmail .to-dm-replying {
+  background: #f8fafd;
+  border-left-color: #0b57d0;
+}

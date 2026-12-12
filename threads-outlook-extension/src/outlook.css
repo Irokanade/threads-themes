@@ -1813,6 +1813,124 @@ html.to-outlook-active::before {
   word-break: break-word;
 }
 
+/* A reply's quoted original, Outlook-style: a ruled block above the body. */
+.to-dm-reply {
+  margin: 2px 0 8px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--to-accent);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+}
+
+.to-dm-reply:hover {
+  background: var(--to-bg-hover);
+}
+
+.to-dm-reply-head {
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--to-text-muted);
+}
+
+.to-dm-reply-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-line;
+  word-break: break-word;
+  font-size: 13px;
+  color: var(--to-text-secondary);
+}
+
+.to-dm-reply-open {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--to-accent);
+}
+
+.to-dm-flash > .to-dm-msg {
+  animation: to-dm-flash 1.6s ease-out;
+}
+
+@keyframes to-dm-flash {
+  0%, 30% { box-shadow: 0 0 0 2px var(--to-accent); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+
+/* Reply to one message: a hover button on the message, a strip above the input. */
+.to-dm-reply-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--to-border-light);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--to-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.to-dm-msg:hover .to-dm-reply-btn,
+.to-dm-reply-btn:focus-visible {
+  opacity: 1;
+}
+
+.to-dm-reply-btn:hover {
+  background: var(--to-bg-hover);
+  color: var(--to-text-primary);
+}
+
+.to-dm-replying {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 4px 4px 4px 10px;
+  border-left: 3px solid var(--to-accent);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12.5px;
+}
+
+.to-dm-replying[hidden] {
+  display: none;
+}
+
+.to-dm-replying-label {
+  flex-shrink: 0;
+  color: var(--to-text-muted);
+}
+
+.to-dm-replying-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--to-text-secondary);
+}
+
+.to-dm-replying-x {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--to-text-muted);
+  cursor: pointer;
+}
+
+.to-dm-replying-x:hover {
+  background: var(--to-bg-hover);
+  color: var(--to-text-primary);
+}
+
 .to-dm-note {
   margin-top: 6px;
   font-size: 12.5px;
@@ -1888,4 +2006,109 @@ html.to-outlook-active::before {
 .to-dm-send svg {
   width: 14px;
   height: 14px;
+}
+
+/* ---------- 轉寄 (forward a post by direct message) ---------- */
+.to-fwd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.to-fwd-to {
+  flex-wrap: wrap;
+}
+
+.to-fwd-to input {
+  min-width: 160px;
+}
+
+.to-fwd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 12px;
+  background: var(--to-bg-selected);
+  color: var(--to-text-primary);
+  font-size: 12.5px;
+}
+
+.to-fwd-chip-x {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--to-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.to-fwd-chip-x:hover {
+  background: var(--to-bg-hover);
+  color: var(--to-text-primary);
+}
+
+.to-fwd-results {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 6px 0 12px;
+  border: 1px solid var(--to-border);
+  border-radius: 4px;
+}
+
+.to-fwd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.to-fwd-row:hover {
+  background: var(--to-bg-hover);
+}
+
+.to-fwd-row.selected {
+  background: var(--to-bg-selected);
+}
+
+.to-fwd-name {
+  color: var(--to-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.to-fwd-user {
+  overflow: hidden;
+  color: var(--to-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.to-fwd-empty {
+  padding: 10px;
+  color: var(--to-text-muted);
+  font-size: 12.5px;
+}
+
+.to-fwd-quoted {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--to-border);
+  color: var(--to-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.to-fwd-quoted-body {
+  margin-top: 10px;
+  white-space: pre-line;
+  word-break: break-word;
+  color: var(--to-text-primary);
+  font-size: 13.5px;
 }

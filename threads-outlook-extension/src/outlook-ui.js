@@ -188,8 +188,16 @@
       this.dmOpeningId = null; // clicked, Threads not there yet
       this.dmDrafts = new Map(); // threadId -> unsent reply text
       this.dmRevealed = new Set(); // `${threadId}:${messageKey}` with images unblurred
+      this.dmReplyTo = null; // { threadId, key, name, preview }: the message being replied to
       this.dmSending = false;
       this._dmStickBottom = true;
+
+      // 轉寄: sending a post to someone through Threads' share dialog.
+      // { postId, query, note, recipients, selected: { username, displayName }, loading, sending }
+      this.forward = null;
+      this._fwdPoll = null;
+      this._fwdSearchTimer = null;
+      this._fwdListJson = '';
 
       this.selectedPostId = null;
       this.bossSelectedId = 'boss-2';
@@ -422,6 +430,9 @@
     ingestScrapedData(scraped) {
       if (!scraped) return;
       if (scraped.mode === 'detail-loading') return;
+      // Threads briefly switches the URL to /messages while its share dialog is
+      // open: don't let that flip the folder during a forward.
+      if (this.forward && scraped.mode === 'messages') return;
 
       let listChanged = scraped.mode !== this.lastScrapedMode;
       let readingChanged = false;
@@ -599,6 +610,217 @@
         (this.activeFolder === 'trending' || this.activeFolder === 'suggested');
     }
 
+    async startForward(postId) {
+      if (this.bossMode || !postId || !window.TO_PARSER) return;
+      if (this.forward?.postId === postId) return;
+      await this.cancelForward();
+      const f = { postId, query: '', note: '', recipients: [], selected: null, loading: true, sending: false };
+      this.forward = f;
+      this.renderReadingPane();
+      const res = await window.TO_PARSER.openShareDialog(postId, this.feedOrder);
+      if (this.forward !== f) {
+        // Cancelled while Threads was opening the dialog.
+        if (!this.forward) window.TO_PARSER.closeShareDialog();
+        return;
+      }
+      if (!res.ok) {
+        this.forward = null;
+        this.showToast({
+          detached: '這篇貼文已不在 Threads 頁面上，請重新整理後再試',
+          'no-share-button': '找不到這篇貼文的分享按鈕',
+          'no-dialog': 'Threads 的分享視窗沒有開啟，請稍後再試'
+        }[res.reason] || '無法開啟轉寄，請稍後再試');
+        this.renderReadingPane();
+        return;
+      }
+      this._fwdListJson = '';
+      clearInterval(this._fwdPoll);
+      this._fwdPoll = setInterval(() => this.pollForwardRecipients(), 400);
+      this.pollForwardRecipients();
+    }
+
+    pollForwardRecipients() {
+      const f = this.forward;
+      if (!f) {
+        clearInterval(this._fwdPoll);
+        return;
+      }
+      const list = window.TO_PARSER?.getShareRecipients();
+      if (!list) {
+        // Threads closed its dialog (not by us sending).
+        if (!f.sending) {
+          this.forward = null;
+          clearInterval(this._fwdPoll);
+          this.showToast('轉寄已取消');
+          this.renderReadingPane();
+        }
+        return;
+      }
+      const json = JSON.stringify(list);
+      if (json === this._fwdListJson && !f.loading) return;
+      this._fwdListJson = json;
+      f.recipients = list;
+      f.loading = false;
+      this.renderForwardRecipients();
+    }
+
+    async cancelForward() {
+      if (!this.forward) return;
+      this.forward = null;
+      clearInterval(this._fwdPoll);
+      clearTimeout(this._fwdSearchTimer);
+      this._fwdListJson = '';
+      await window.TO_PARSER?.closeShareDialog();
+    }
+
+    async sendForward() {
+      const f = this.forward;
+      const P = window.TO_PARSER;
+      if (!f || f.sending || !P) return;
+      if (!f.selected) {
+        this.showToast('請先選擇收件者');
+        return;
+      }
+      const target = f.selected;
+      f.sending = true;
+      this.updateForwardState();
+      let res;
+      try {
+        // The pick may be hidden by a later search: search for it again.
+        const has = () => (P.getShareRecipients() || []).some((r) => r.username === target.username);
+        if (!has()) {
+          P.searchShareRecipients(target.username);
+          for (let i = 0; i < 30 && !has(); i++) await new Promise((r) => setTimeout(r, 100));
+        }
+        res = await P.sendShareToRecipient(target.username, f.note);
+      } catch (_) {
+        res = { ok: false, reason: 'error' };
+      }
+      if (this.forward !== f) return;
+      f.sending = false;
+      if (res.ok) {
+        this.forward = null;
+        clearInterval(this._fwdPoll);
+        this.showToast(`已轉寄給 ${target.displayName || target.username}`);
+        this.renderReadingPane();
+        return;
+      }
+      const reasons = {
+        'no-recipient': '找不到這位收件者，請重新搜尋',
+        'recipient-mismatch': '收件者不一致，郵件未傳送',
+        'text-mismatch': '無法輸入附加訊息，郵件未傳送',
+        'dialog-changed': 'Threads 的分享視窗已變更，郵件未傳送',
+        'not-confirmed': '無法確認是否已傳送，請先查看「05_即時通訊」再重試'
+      };
+      this.showToast(reasons[res.reason] || '轉寄失敗，郵件未傳送');
+      this.updateForwardState();
+    }
+
+    updateForwardState() {
+      const btn = this.root?.querySelector('.to-fwd-send');
+      if (!btn) return;
+      const sending = Boolean(this.forward?.sending);
+      btn.disabled = sending;
+      const label = btn.querySelector('span');
+      if (label) label.textContent = sending ? '傳送中…' : '傳送';
+    }
+
+    renderForwardPane(pane) {
+      const f = this.forward;
+      const fp = `fwd:${f.postId}`;
+      if (this._lastReadingFp !== fp) {
+        this._lastReadingFp = fp;
+        this._invalidateReadingLayers();
+        this.stopActiveLiveVideo();
+        pane.classList.remove('empty-wallpaper');
+        const post = this.feedPosts.get(f.postId);
+        const subject = post ? this.formatSubject(post) : '';
+        const body = post?.bodyText || post?.preview || '';
+        pane.innerHTML = `
+          <div class="to-reading-card to-fwd-card">
+            <div class="to-reading-subject-bar to-fwd-head">
+              <div class="to-reading-subject">轉寄：${escapeHtml(subject)}</div>
+              <button class="to-outline-btn" data-action="forward-cancel">捨棄</button>
+            </div>
+            <div class="to-reading-scroll">
+              <div class="to-compose-field to-fwd-to">
+                <label>收件者</label>
+                <span id="to-fwd-chip"></span>
+                <input id="to-fwd-search" type="text" autocomplete="off" placeholder="搜尋 Threads 使用者…" />
+              </div>
+              <div class="to-fwd-results" id="to-fwd-results"></div>
+              <textarea class="to-dm-input to-fwd-note" id="to-fwd-note" rows="3" placeholder="附加訊息（選填）"></textarea>
+              <div class="to-dm-composer-bar">
+                <span class="to-dm-hint">以 Threads 私訊傳送這篇貼文 · Ctrl / ⌘ + Enter 傳送</span>
+                <button class="to-dm-send to-fwd-send" data-action="forward-send">${ICONS.sent}<span>傳送</span></button>
+              </div>
+              <div class="to-fwd-quoted">
+                <div>---------- 轉寄的郵件 ----------</div>
+                ${post ? `
+                  <div>寄件者：${escapeHtml(post.author)} &lt;${escapeHtml(post.email)}&gt;</div>
+                  <div>日期：${escapeHtml(post.fullTimeLabel)}</div>
+                  <div>主旨：${escapeHtml(subject)}</div>
+                  <div class="to-fwd-quoted-body">${escapeHtml(body)}</div>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+        const search = pane.querySelector('#to-fwd-search');
+        const note = pane.querySelector('#to-fwd-note');
+        search.value = f.query;
+        note.value = f.note;
+        search.addEventListener('input', () => {
+          f.query = search.value;
+          clearTimeout(this._fwdSearchTimer);
+          this._fwdSearchTimer = setTimeout(() => {
+            if (this.forward === f) window.TO_PARSER?.searchShareRecipients(f.query.trim());
+          }, 300);
+        });
+        note.addEventListener('input', () => {
+          f.note = note.value;
+        });
+        note.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+            e.preventDefault();
+            this.sendForward();
+          }
+        });
+        search.focus();
+      }
+      this.renderForwardRecipients();
+      this.updateForwardState();
+    }
+
+    renderForwardRecipients() {
+      const f = this.forward;
+      const chip = this.root?.querySelector('#to-fwd-chip');
+      const results = this.root?.querySelector('#to-fwd-results');
+      if (!f || !chip || !results) return;
+      setHtml(chip, f.selected ? `
+        <span class="to-fwd-chip">
+          ${escapeHtml(f.selected.displayName || f.selected.username)} &lt;${escapeHtml(f.selected.username)}@threads.mail&gt;
+          <button class="to-fwd-chip-x" data-action="forward-unpick" title="移除收件者">✕</button>
+        </span>` : '');
+      if (f.loading) {
+        setHtml(results, `<div class="to-fwd-empty">正在從 Threads 載入連絡人…</div>`);
+        return;
+      }
+      if (!f.recipients.length) {
+        setHtml(results, `<div class="to-fwd-empty">找不到符合的使用者</div>`);
+        return;
+      }
+      patchKeyedChildren(results, f.recipients.map((r) => ({
+        key: `u:${r.username}`,
+        html: `
+          <div class="to-fwd-row ${f.selected?.username === r.username ? 'selected' : ''}" data-action="forward-pick" data-username="${escapeHtml(r.username)}">
+            <span class="to-reply-avatar" style="background:${r.avatarColor}">${escapeHtml(r.avatarLetter)}</span>
+            <span class="to-fwd-name">${escapeHtml(r.displayName || r.username)}</span>
+            <span class="to-fwd-user">${escapeHtml(r.username)}@threads.mail</span>
+          </div>`
+      })));
+    }
+
     isMessagesFolder() {
       return !this.bossMode && this.activeRail === 'mail' && this.activeFolder === 'messages';
     }
@@ -660,6 +882,7 @@
     selectDmConversation(id) {
       if (!id) return;
       if (id !== this.dmThreadId) {
+        this.dmReplyTo = null;
         this.dmOpeningId = id;
         if (!window.TO_PARSER?.openDmConversation(id)) {
           this.dmOpeningId = null;
@@ -694,13 +917,18 @@
       this.updateDmComposerState();
       let res;
       try {
-        res = await window.TO_PARSER.sendDmMessage(text, threadId);
+        const replyKey = this.dmReplyTo?.threadId === threadId ? this.dmReplyTo.key : null;
+        res = await window.TO_PARSER.sendDmMessage(text, threadId, replyKey);
       } catch (_) {
         res = { ok: false, reason: 'error' };
       }
       this.dmSending = false;
       if (res.ok) {
         this.dmDrafts.delete(threadId);
+        if (this.dmReplyTo?.threadId === threadId) {
+          this.dmReplyTo = null;
+          this.renderDmReplying();
+        }
         if (input.isConnected) {
           input.value = '';
           input.focus();
@@ -716,7 +944,10 @@
           'composer-busy': '回覆框內有其他內容，訊息未傳送',
           'no-send-button': '無法輸入訊息，訊息未傳送',
           'text-mismatch': '無法輸入訊息，訊息未傳送',
-          'not-confirmed': '無法確認是否已傳送，請先查看對話再重試'
+          'not-confirmed': '無法確認是否已傳送，請先查看對話再重試',
+          'reply-target-missing': '要回覆的郵件已不在畫面上，請重新選擇，訊息未傳送',
+          'no-reply-banner': '無法設定回覆對象，訊息未傳送',
+          'reply-mismatch': '回覆對象不一致，訊息未傳送'
         };
         this.showToast(reasons[res.reason] || '傳送失敗，訊息未傳送');
       }
@@ -729,6 +960,29 @@
       btn.disabled = this.dmSending;
       const label = btn.querySelector('span');
       if (label) label.textContent = this.dmSending ? '傳送中…' : '傳送';
+    }
+
+    startDmReply(key) {
+      const m = this.dmThread?.messages.find((x) => x.key === key);
+      if (!m || !this.dmThreadId) return;
+      const conv = this.dmConversations.find((c) => c.id === this.dmThreadId);
+      const name = m.isMine ? '自己' : (this.dmThread.title || conv?.name || '對方');
+      const preview = m.text
+        || (m.sharedPosts.length ? '轉寄的貼文' : m.images.length ? '圖片附件' : m.videoCount ? '影片附件' : '郵件');
+      this.dmReplyTo = { threadId: this.dmThreadId, key, name, preview };
+      this.renderDmReplying();
+      this.root?.querySelector('#to-dm-input')?.focus();
+    }
+
+    renderDmReplying() {
+      const strip = this.root?.querySelector('#to-dm-replying');
+      if (!strip) return;
+      const r = this.dmReplyTo?.threadId === this.dmThreadId ? this.dmReplyTo : null;
+      strip.hidden = !r;
+      setHtml(strip, r ? `
+        <span class="to-dm-replying-label">↩ 回覆給 ${escapeHtml(r.name)}：</span>
+        <span class="to-dm-replying-text">${escapeHtml(r.preview)}</span>
+        <button class="to-dm-replying-x" data-action="dm-reply-cancel" title="取消回覆">✕</button>` : '');
     }
 
     formatDmTime(ts, fallback) {
@@ -793,7 +1047,10 @@
 
     toggleBossMode(forceValue) {
       this.bossMode = typeof forceValue === 'boolean' ? forceValue : !this.bossMode;
-      if (this.bossMode) this.stopActiveLiveVideo();
+      if (this.bossMode) {
+        this.stopActiveLiveVideo();
+        this.cancelForward();
+      }
       this.dropdown = null;
       this.renderAll();
       this.showToast(this.bossMode ? '已切換至工作郵件檢視 (按 Esc 返回)' : '已返回郵件同步檢視');
@@ -1050,6 +1307,7 @@
         window.TO_PARSER.navigateBackToFeed();
       }
 
+      if (this.forward && this.forward.postId !== postId) this.cancelForward();
       this.activeRail = 'mail';
       this.selectedPostId = postId;
       this.readIds.add(postId);
@@ -1196,6 +1454,7 @@
           break;
         }
         case 'select-folder':
+          this.cancelForward();
           if (el.dataset.folder === 'messages' && !this.bossMode) {
             this.openMessagesFolder();
             return;
@@ -1216,6 +1475,31 @@
         case 'select-dm':
           this.selectDmConversation(el.dataset.dmId);
           break;
+        case 'forward-post':
+          this.startForward(el.dataset.postId || this.selectedPostId);
+          break;
+        case 'forward-cancel':
+          this.cancelForward();
+          this.renderReadingPane();
+          break;
+        case 'forward-pick': {
+          const f = this.forward;
+          const r = f?.recipients.find((x) => x.username === el.dataset.username);
+          if (!r) break;
+          f.selected = { username: r.username, displayName: r.displayName };
+          this.renderForwardRecipients();
+          this.root.querySelector('#to-fwd-note')?.focus();
+          break;
+        }
+        case 'forward-unpick':
+          if (this.forward) {
+            this.forward.selected = null;
+            this.renderForwardRecipients();
+          }
+          break;
+        case 'forward-send':
+          this.sendForward();
+          break;
         case 'dm-send':
           this.sendDm();
           break;
@@ -1225,6 +1509,18 @@
             setTimeout(() => window.TO_CONTENT?.forceRescrape(), 900);
             setTimeout(() => window.TO_CONTENT?.forceRescrape(), 2200);
           }
+          break;
+        case 'dm-reply-to':
+          this.startDmReply(el.dataset.dmKey);
+          break;
+        case 'dm-reply-cancel':
+          this.dmReplyTo = null;
+          this.renderDmReplying();
+          this.root?.querySelector('#to-dm-input')?.focus();
+          break;
+        case 'dm-jump':
+          if (e.target.closest('a[href]')) break; // 開啟貼文 link inside the quote
+          this.jumpToDmOriginal(el.dataset.dmKey);
           break;
         case 'dm-reveal':
           this.dmRevealed.add(`${this.dmThreadId}:${el.dataset.dmKey}`);
@@ -1605,7 +1901,7 @@
           <button class="to-ribbon-btn" data-action="mark-read-toggle" title="清理">${ICONS.sweep}</button>
           <div class="to-ribbon-sep"></div>
           <button class="to-ribbon-btn" data-action="load-replies" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="展開回覆串">${ICONS.reply}</button>
-          <button class="to-ribbon-btn" data-action="repost-post" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="轉寄 / 轉發">${ICONS.forward}</button>
+          <button class="to-ribbon-btn" data-action="forward-post" data-post-id="${sel?.id || ''}" ${hasSel && !this.bossMode ? '' : 'disabled'} title="轉寄（以私訊傳送給連絡人）">${ICONS.forward}</button>
           <div class="to-ribbon-sep"></div>
           <button class="to-ribbon-btn" data-action="quick-steps" data-has-dropdown="1">${ICONS.bolt}<span>快速步驟</span>${ICONS.caretDown}</button>
           <div class="to-ribbon-sep"></div>
@@ -2028,6 +2324,11 @@
         return;
       }
 
+      if (this.forward && !this.bossMode && this.activeRail === 'mail') {
+        this.renderForwardPane(pane);
+        return;
+      }
+
       if (this.isMessagesFolder()) {
         this.renderDmPane(pane);
         return;
@@ -2304,6 +2605,9 @@
                     <button class="to-action-pill" data-action="repost-post" data-post-id="${escapeHtml(post.id)}" title="轉發">
                       ${ICONS.forward}${post.repostCount ? `<span>${escapeHtml(post.repostCount)}</span>` : ''}
                     </button>
+                    <button class="to-action-pill" data-action="forward-post" data-post-id="${escapeHtml(post.id)}" title="轉寄（以私訊傳送給連絡人）">
+                      ${ICONS.sent}
+                    </button>
                     <button class="to-action-pill ${isFlagged ? 'flagged' : ''}" data-action="flag-selected" data-post-id="${escapeHtml(post.id)}" title="標記旗標">
                       ${isFlagged ? ICONS.flagFilled : ICONS.flag}
                     </button>
@@ -2354,6 +2658,9 @@
                           ? `收合回覆串 (${replies.length} 則)`
                           : `檢視回覆串${post.replyCount ? ` (${escapeHtml(post.replyCount)} 則)` : ''}`
                     }</span>
+                  </button>
+                  <button class="to-thread-btn" data-action="forward-post" data-post-id="${escapeHtml(post.id)}">
+                    ${ICONS.sent}<span>轉寄</span>
                   </button>
                   <a href="${escapeHtml(post.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--to-text-muted)">開啟原文 ↗</a>
                 </div>
@@ -2472,6 +2779,7 @@
               <div class="to-replies-section to-dm-list" id="to-dm-list"></div>
             </div>
             <div class="to-dm-composer">
+              <div class="to-dm-replying" id="to-dm-replying" hidden></div>
               <textarea class="to-dm-input" id="to-dm-input" rows="3" placeholder="輸入回覆內容…"></textarea>
               <div class="to-dm-composer-bar">
                 <span class="to-dm-hint">Ctrl / ⌘ + Enter 傳送</span>
@@ -2493,6 +2801,7 @@
           }
         });
         this.updateDmComposerState();
+        this.renderDmReplying();
       }
 
       const conv = this.dmConversations.find((c) => c.id === threadId);
@@ -2536,6 +2845,59 @@
       }
     }
 
+    // Finds the message a reply quotes, scrolls to it and flashes it. If it
+    // isn't among the loaded messages, the parser scrolls Threads' chat back
+    // until it is rendered, and we look again after a rescrape.
+    async jumpToDmOriginal(key) {
+      const thread = this.dmThread;
+      if (!thread || !this.isMessagesFolder() || this._dmJumping) return;
+      const idx = thread.messages.findIndex((m) => m.key === key);
+      const q = thread.messages[idx]?.replyTo;
+      if (!q) return;
+      if (this.flashDmOriginal(q, idx)) return;
+
+      if (q.post) {
+        // Most replies to a post are about a post from the feed, never sent in this chat.
+        this.showToast('原始郵件是一則貼文，請點「開啟貼文」檢視');
+        return;
+      }
+      this._dmJumping = true;
+      this.showToast('正在尋找原始郵件…');
+      try {
+        const threadId = thread.id;
+        const found = await window.TO_PARSER?.revealDmOriginal(q);
+        if (this.dmThreadId !== threadId) return;
+        window.TO_CONTENT?.forceRescrape();
+        await new Promise((r) => setTimeout(r, 300));
+        // The reply itself may have scrolled out of Threads' window by now, so search everything.
+        if (!(found && this.flashDmOriginal(q, -1))) this.showToast('找不到原始郵件');
+      } finally {
+        this._dmJumping = false;
+      }
+    }
+
+    // Searches backwards from the reply at beforeIdx (-1: from the newest).
+    flashDmOriginal(q, beforeIdx) {
+      const msgs = this.dmThread?.messages || [];
+      const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+      const qText = norm(q.text).replace(/(…|\.\.\.)$/, '');
+      const isOriginal = (m) => (q.post
+        ? m.sharedPosts.some((p) => p.url && p.url === q.post.url)
+        : Boolean(qText) && norm(m.text).startsWith(qText));
+      let target = null;
+      for (let i = (beforeIdx < 0 ? msgs.length : beforeIdx) - 1; i >= 0 && !target; i--) {
+        if (isOriginal(msgs[i])) target = msgs[i];
+      }
+      const el = target && this.root.querySelector(`#to-dm-list > [data-to-key="m:${CSS.escape(target.key)}"]`);
+      if (!el) return false;
+      this._dmStickBottom = false;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.remove('to-dm-flash');
+      void el.offsetWidth; // restart the animation
+      el.classList.add('to-dm-flash');
+      return true;
+    }
+
     renderDmMessageHtml(m, thread, title) {
       const name = m.isMine ? (this.settings.recipientName || '目前使用者') : title;
       const email = m.isMine
@@ -2543,6 +2905,16 @@
         : `${thread.handle || 'contact'}@threads.mail`;
       const isRevealed = !this.settings.blurMedia || this.dmRevealed.has(`${thread.id}:${m.key}`);
       const blurClass = isRevealed ? '' : `blurred ${this.settings.hoverPeek ? 'hover-peek' : ''}`;
+
+      const q = m.replyTo;
+      const reply = q ? `
+        <div class="to-dm-reply" data-action="dm-jump" data-dm-key="${escapeHtml(m.key)}" title="跳至原始郵件">
+          <div class="to-dm-reply-head">↩ ${escapeHtml(m.replyLabel || '回覆')} · 原始郵件${q.post?.author ? ` · ${escapeHtml(q.post.author)} 的貼文` : ''}</div>
+          ${q.post
+            ? `${q.post.text ? `<div class="to-dm-reply-text">${escapeHtml(q.post.text)}</div>` : ''}
+               ${q.post.url ? `<a class="to-dm-reply-open" href="${escapeHtml(q.post.url)}">開啟貼文</a>` : ''}`
+            : `<div class="to-dm-reply-text">${escapeHtml(q.text || '（附件）')}</div>`}
+        </div>` : '';
 
       const shared = m.sharedPosts.map((p) => `
         <a class="to-dm-quote" href="${escapeHtml(p.url)}">
@@ -2575,8 +2947,10 @@
                   <span class="to-sender-email" style="font-size:12px">&lt;${escapeHtml(email)}&gt;</span>
                 </div>
               </div>
+              <button class="to-dm-reply-btn" data-action="dm-reply-to" data-dm-key="${escapeHtml(m.key)}" title="回覆這封郵件">↩ 回覆</button>
             </div>
             <div class="to-reply-body">
+              ${reply}
               ${m.text ? `<div class="to-email-text">${linkifyText(m.text)}</div>` : ''}
               ${shared}
               ${cards}
