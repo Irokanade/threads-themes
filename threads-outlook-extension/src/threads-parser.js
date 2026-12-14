@@ -1568,7 +1568,35 @@
       : { ok: false, reason: 'not-confirmed' };
   }
 
+  function getDmUnreadBadge() {
+    const links = Array.from(document.querySelectorAll('a[href^="/messages"]'))
+      .filter((a) => isLiveNode(a) && !a.querySelector('img'));
+    if (!links.length) return null;
+    let count = 0;
+    for (const a of links) {
+      for (const el of a.querySelectorAll('*')) {
+        if (el.closest('svg')) continue;
+        const num = el.children.length ? null : (el.textContent || '').trim().match(/^(\d+)\+?$/);
+        if (num) {
+          count = Math.max(count, parseInt(num[1], 10));
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        if (count || !r.width || r.width > 20 || Math.abs(r.width - r.height) > 2) continue;
+        const cs = getComputedStyle(el);
+        if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && parseFloat(cs.borderRadius) >= r.width / 2 - 1) count = 1;
+      }
+    }
+    return count;
+  }
+
   function scrapePage() {
+    const scraped = scrapeCurrentPage();
+    if (scraped) scraped.dmBadge = getDmUnreadBadge();
+    return scraped;
+  }
+
+  function scrapeCurrentPage() {
     if (isMessagesPage()) return scrapeMessagesPage();
     const sidebar = scrapeSidebar();
     const containers = getTopLevelContainers().filter(

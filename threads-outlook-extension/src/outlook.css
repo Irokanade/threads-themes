@@ -2124,3 +2124,78 @@ html.to-outlook-active::before {
   color: var(--to-text-primary);
   font-size: 13.5px;
 }
+
+.to-newmail {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2147483000;
+  display: flex;
+  align-items: stretch;
+  width: 320px;
+  border: 1px solid var(--to-border);
+  border-left: 4px solid var(--to-accent);
+  border-radius: 6px;
+  background: var(--to-bg-card);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(16px);
+  pointer-events: none;
+  transition: opacity 0.18s, transform 0.18s;
+}
+
+.to-newmail.show {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.to-newmail-body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 8px 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--to-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.to-newmail-icon {
+  display: inline-flex;
+  color: var(--to-accent);
+}
+
+.to-newmail-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.to-newmail-text span {
+  color: var(--to-text-secondary);
+  font-size: 12.5px;
+}
+
+.to-newmail-x {
+  align-self: flex-start;
+  margin: 6px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--to-text-muted);
+  cursor: pointer;
+}
+
+.to-newmail-x:hover,
+.to-newmail-body:hover {
+  background: var(--to-bg-hover);
+}

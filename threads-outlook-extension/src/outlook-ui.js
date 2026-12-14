@@ -207,6 +207,7 @@
       this.dmRevealed = new Set();
       this.dmReplyTo = null;
       this._pendingPostActions = new Set();
+      this.dmBadge = null;
       this.dmSending = false;
       this._dmStickBottom = true;
 
@@ -280,6 +281,7 @@
 
     unmount() {
       this.stopActiveLiveVideo();
+      clearTimeout(this._newMailTimer);
       clearInterval(this._fwdPoll);
       clearTimeout(this._fwdSearchTimer);
       document.removeEventListener('keydown', this._boundKeydown, true);
@@ -446,6 +448,7 @@
 
     ingestScrapedData(scraped) {
       if (!scraped) return;
+      this.ingestDmBadge(scraped.dmBadge, scraped.mode);
       if (scraped.mode === 'detail-loading') return;
       if (this.forward && scraped.mode === 'messages') return;
 
@@ -876,6 +879,44 @@
       if ((threadChanged || modeChanged) && this.isMessagesFolder()) this.renderReadingPane();
     }
 
+    ingestDmBadge(count, mode) {
+      if (count == null || count === this.dmBadge) return;
+      const prev = this.dmBadge;
+      this.dmBadge = count;
+      if (prev !== null && count > prev && !(mode === 'messages' && this.isMessagesFolder())) {
+        this.showNewMailNotice(count);
+      }
+      if (this.root) this.renderFolders();
+    }
+
+    showNewMailNotice(count) {
+      if (!this.root || this.bossMode) return;
+      let el = this.root.querySelector('#to-newmail');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'to-newmail';
+        el.className = 'to-newmail';
+        this.root.appendChild(el);
+      }
+      el.innerHTML = `
+        <button class="to-newmail-body" data-action="newmail-open" title="開啟 05_即時通訊">
+          <span class="to-newmail-icon">${ICONS.inbox}</span>
+          <span class="to-newmail-text">
+            <strong>新郵件</strong>
+            <span>05_即時通訊有 ${count} 封未讀郵件</span>
+          </span>
+        </button>
+        <button class="to-newmail-x" data-action="newmail-close" title="關閉">✕</button>`;
+      el.classList.add('show');
+      clearTimeout(this._newMailTimer);
+      this._newMailTimer = setTimeout(() => el.classList.remove('show'), 8000);
+    }
+
+    hideNewMailNotice() {
+      clearTimeout(this._newMailTimer);
+      this.root?.querySelector('#to-newmail')?.classList.remove('show');
+    }
+
     getVisibleDmConversations() {
       if (!this.searchQuery) return this.dmConversations;
       const q = this.searchQuery.toLowerCase();
@@ -1061,6 +1102,7 @@
 
     toggleBossMode(forceValue) {
       this.bossMode = typeof forceValue === 'boolean' ? forceValue : !this.bossMode;
+      if (this.bossMode) this.hideNewMailNotice();
       if (this.bossMode) {
         this.stopActiveLiveVideo();
         this.cancelForward();
@@ -1524,6 +1566,16 @@
           this._dmStickBottom = true;
           this.moveDmWindow('latest');
           break;
+        case 'newmail-open':
+          this.hideNewMailNotice();
+          if (!this.bossMode) {
+            this.cancelForward();
+            this.openMessagesFolder();
+          }
+          break;
+        case 'newmail-close':
+          this.hideNewMailNotice();
+          break;
         case 'dm-reply-to':
           this.startDmReply(el.dataset.dmKey);
           break;
@@ -1931,7 +1983,9 @@
       const mediaCount = this.bossMode ? 142 : allActive.filter((p) => p.hasMedia || p.linkCards.length > 0).length;
       const hotCount = this.bossMode ? 18 : allActive.filter((p) => this.flaggedIds.has(p.id) || p.likeCountNum >= 100 || p.hasReplyCountNum >= 20).length;
       const delCount = this.bossMode ? 6 : this.deletedIds.size;
-      const dmUnread = this.dmConversations.filter((c) => c.unread).length;
+      const dmUnread = this.lastScrapedMode !== 'messages' && this.dmBadge !== null
+        ? this.dmBadge
+        : this.dmConversations.filter((c) => c.unread).length;
       const accountLabel = escapeHtml(this.settings.accountEmail || 'work@company.com.tw');
 
       if (this.isGmail()) {
